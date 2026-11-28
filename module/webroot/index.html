@@ -1161,7 +1161,11 @@ function maybeBanner(lg) {
 // counts as gone only after two readings in a row, this far apart, found nobody holding the lock.
 const DEAD_MS = 5000;
 let pollN = 0, pollFails = 0, startedAt = 0, deadN = 0, deadAt = 0, shownLog = [];
-function stopPolling() { if (S.pollTimer) clearTimeout(S.pollTimer); S.pollTimer = null; }
+// One poll loop at a time. Clearing the timer doesn't reach a poll that is waiting for an answer, so
+// each poll notes this number when it starts and drops out when an answer finds it changed: the view
+// was left or shown again meanwhile, and a second loop would read everything and report the end twice.
+let pollGen = 0;
+function stopPolling() { pollGen++; if (S.pollTimer) clearTimeout(S.pollTimer); S.pollTimer = null; }
 
 function showProgress(opts) {
   opts = opts || {};
@@ -1226,16 +1230,20 @@ function renderLog(lines) {
   if (atEnd) ol.scrollTop = ol.scrollHeight;
 }
 async function poll() {
+  const gen = pollGen;
   S.pollTimer = null;
   let lg;
-  try { lg = await readLog(10000); pollFails = 0; }
+  try { lg = await readLog(10000); }
   catch (e) {
+    if (gen !== pollGen) return;
     pollFails++;
     setStatus("running", "Can't read the log right now (" + (e.r && e.r.timeout ? "no answer" : "error") + "), retrying…");
     if (pollFails >= 20) { setStatus("stopped", "The progress log can't be read"); finishView(); showErrorIn($("p-result"), e); return; }
     S.pollTimer = setTimeout(poll, POLL_MS);
     return;
   }
+  if (gen !== pollGen) return;
+  pollFails = 0;
   const st = parseLog(lg.lines);
   renderLog(lg.lines);
   if (st.end === "done") { done(st, lg); return; }
@@ -1251,6 +1259,7 @@ async function poll() {
   let alive = lg.applying;
   if (alive == null && pollN % 8 === 0) {
     try { alive = !!(await probe()).applying; } catch (e) { /* the framework may be restarting; keep polling */ }
+    if (gen !== pollGen) return;
   }
   if (alive === false) {
     if (!deadN++) deadAt = Date.now();
@@ -1259,10 +1268,13 @@ async function poll() {
   S.pollTimer = setTimeout(poll, POLL_MS);
 }
 // Nobody holds the lock. Read the log once more (its last lines may have landed since), then say the
-// apply stopped. False when it turns out to be running after all.
+// apply stopped. False when it turns out to be running after all. True means this poll loop is over,
+// also when another one took its place during the read: then it says nothing.
 async function stopped(st) {
+  const gen = pollGen;
   let lg = null;
   try { lg = await readLog(10000); } catch (e) { /* go by the log already shown */ }
+  if (gen !== pollGen) return true;
   if (lg) {
     st = parseLog(lg.lines);
     renderLog(lg.lines);
@@ -1366,10 +1378,13 @@ async function onApply() {
   if (!(await confirmDialog({ title: ids.length ? "Apply tweaks?" : "Apply with nothing picked?", body: planBody(ids, warn), ok: "Apply" }))) return;
   S.busy = true; updateApply();
   const r = await exec(TW + ' start "' + ids.join(" ") + '"', 20000);
+  // No answer: Apply stays off while the page looks whether the apply started (up to 10 s more). A
+  // second tap in that time would open the progress view beside the one this look is about to open.
+  const found = (r.timeout || r.errno === -3) && await applyStarted(ids);
   S.busy = false; updateApply();
   if (r.errno === 3) { toast("An apply is already running"); showProgress({ resumed: true, note: "An apply was already running, so this shows its progress." }); return; }
   if (r.errno !== 0) {
-    if ((r.timeout || r.errno === -3) && await applyStarted(ids)) { showProgress({ ids, warn: warn.text, resumed: true }); return; }
+    if (found) { showProgress({ ids, warn: warn.text, resumed: true }); return; }
     showError(r.timeout ? "Starting the apply timed out" : "Couldn't start the apply", r);
     return;
   }
