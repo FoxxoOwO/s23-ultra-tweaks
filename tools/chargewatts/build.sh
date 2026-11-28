@@ -16,7 +16,8 @@
 # (mkapk.py), so the payload is just the tail: the phone rebuilds it as head -c <keep> stock + tail, checks the md5.
 # Writes into <outdir>, under the names the phone reads: SystemUI.apk/.tail/.row for systemui, and
 # AOD-<patched md5>.apk/.tail/.row for aod (several AOD builds live side by side), plus a .buildinfo naming the
-# tools used. tools/chargewatts/pack.py then packs the tails into the payload and prints its PAYLOADS line.
+# tools used. tools/chargewatts/pack.py then checks each tail against the .apk next to it, packs the tails into
+# the payload and prints its PAYLOADS line.
 set -euo pipefail
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 [ $# = 3 ] || { echo "usage: build.sh systemui|aod <apk> <outdir>" >&2; exit 2; }

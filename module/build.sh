@@ -34,7 +34,7 @@ S=$W/stage; mkdir -p "$S"
 for f in module.prop customize.sh service.sh action.sh uninstall.sh skip_mount; do
   [ -f "$M/$f" ] || die "module/$f missing"; cp "$M/$f" "$S/"
 done
-cp -R "$M/webroot" "$S/webroot"
+cp -R "$M/webroot" "$S/webroot"   # the two folders copied whole: tools/release.sh refuses ignored files in them
 cp "$ROOT/device/tweaks.sh" "$S/"
 cp -R "$ROOT/device/files" "$S/files"
 

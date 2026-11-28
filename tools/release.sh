@@ -4,8 +4,8 @@
 #   tools/release.sh vX.Y.Z
 # First write the "## vX.Y.Z" section at the top of CHANGELOG.md and the "- **vX.Y.Z**: ..." bullet at the top
 # of README.md's "What's new", upload any new payload files to the payloads release, and commit. Then this:
-#   1. refuses a tree with uncommitted or untracked files, an existing vX.Y.Z tag, a version whose versionCode
-#      isn't above every released one, and a missing CHANGELOG section or README bullet
+#   1. refuses uncommitted or untracked files, ignored files in the folders the zip is made from, an existing
+#      vX.Y.Z tag, a versionCode not above every released one, and a missing CHANGELOG section or README bullet
 #   2. writes the version into module/module.prop (version; versionCode = X*1000 + Y*100 + Z),
 #      module/update.json (version, versionCode, zipUrl) and install.sh (VERSION=); a tree that already
 #      carries it there (the version was set early) is left as it is
@@ -27,6 +27,12 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$ROOT is not a git c
 dirty=$(git status --porcelain)
 [ -z "$dirty" ] || die "the tree has uncommitted or untracked files (they could end up in the zip). Commit or remove them first:
 $dirty"
+# git status doesn't list ignored files (a test driver's *.ko, say), but module/build.sh copies these two folders
+# whole, leaving out only the macOS metadata named here
+stray=$(git ls-files --others --ignored --exclude-standard -- module/webroot device/files |
+  { grep -vE '(^|/)(\._[^/]*|\.DS_Store|__MACOSX)(/|$)' || true; })
+[ -z "$stray" ] || die "module/webroot or device/files holds files git ignores (they would be in the zip). Remove them first:
+$stray"
 if git rev-parse -q --verify "refs/tags/$V" >/dev/null; then die "tag $V already exists"; fi
 # the same tag on GitHub, when it can be reached (a clone that hasn't fetched it yet)
 if GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code --tags origin "refs/tags/$V" >/dev/null 2>&1; then die "tag $V already exists on origin"; fi
