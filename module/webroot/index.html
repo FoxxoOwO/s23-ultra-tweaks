@@ -596,8 +596,13 @@ const PARTS = {
   saved: "[ -f " + STATE_DIR + "/choices ] && echo 1 || echo 0",
   // tweaks.sh's own list of what an apply can't turn off
   stays: "sed -n 's/^STAYS_TILL_REBOOT=\"\\(.*\\)\"$/\\1/p' " + MODDIR + "/tweaks.sh 2>/dev/null | head -n 1",
-  // the downloads already unpacked on the phone
-  have: "ls -d " + STATE_DIR + "/payload/*/.sha256 2>/dev/null",
+  // The downloads unpacked on the phone that an apply won't fetch again. tweaks.sh keeps one only while
+  // its .sha256 (the checksums it was unpacked from) is what tweaks.sh pins now, so a download from
+  // before a module update that brought a newer one isn't listed here.
+  have: "pins=$(echo $(grep -oE '[0-9a-f]{64}' " + MODDIR + "/tweaks.sh 2>/dev/null)); for f in " + STATE_DIR + "/payload/*/.sha256; do "
+    + "[ -f \"$f\" ] || continue; sums=; read -r sums < \"$f\"; ok=; "
+    + "for s in $sums; do case \" $pins \" in *\" $s \"*) ok=${ok:-1} ;; *) ok=0 ;; esac; done; "
+    + "[ \"$ok\" = 1 ] && echo \"$f\"; done",
   // 1 while an apply holds the lock. Asked before the log is read, so an apply that ended on its own
   // has its DONE or FAILED line in the log read after it.
   applying: TW + " applying 2>/dev/null; echo",
@@ -704,7 +709,7 @@ function resultKey(lg, st) {
 
 /* ---------------- state ---------------- */
 // saved: a pick list has been saved (it may be empty). stays: tweaks an apply can't turn off.
-// have: downloads already on the phone.
+// have: downloads on the phone that an apply won't fetch again.
 const S = { probe: null, sel: new Set(), busy: false, pollTimer: null, saved: false, stays: STAYS_FALLBACK, have: new Set(), progressIds: [] };
 
 /* ---------------- error cards ---------------- */
@@ -1083,17 +1088,23 @@ function ago(sec) {
 // a line that says a tweak, or part of one, didn't go on
 function badLine(msg) { return /^FAILED:/.test(msg) || /: warning:/.test(msg) || /\bskipped\b/.test(msg) || /^not on:/.test(msg); }
 // Why a tweak in "not on:" isn't on: its own "skipped" or "warning" lines, else its last line. The
-// camera-file tweaks share lines that start "camera:".
-function whyOff(id, lines) {
-  const own = [], cam = [];
+// camera-file tweaks share lines that start "camera:". A tweak that uses another's download (pay) has
+// that one's lines too ("chargewatts: download failed ..." is why wifi7icon isn't on), unless that one
+// went on: then its lines aren't the reason.
+function whyOff(id, lines, on) {
+  const own = [], lent = [], cam = [];
+  const pay = TWEAK[id] && TWEAK[id].pay, payOff = pay && !on.includes(pay);
   for (const l of lines) {
     const m = l.msg.match(/^([a-z0-9/]+): (.*)$/);
     if (!m) continue;
-    if (m[1].split("/").includes(id)) own.push(m[2]);
+    const keys = m[1].split("/");
+    if (keys.includes(id)) own.push(m[2]);
+    else if (payOff && keys.includes(pay)) { if (!/^not picked\b/.test(m[2])) lent.push(m[2]); }
     else if (m[1] === "camera") cam.push(m[2]);
   }
   const bad = a => a.filter(x => /\bskipped\b|^warning:/.test(x));
-  const said = bad(own).length ? bad(own) : own.length ? own.slice(-1) : TWEAK[id] && TWEAK[id].cat === "camera" ? bad(cam) : [];
+  const said = bad(own).length ? bad(own) : bad(lent).length ? bad(lent) : own.length ? own.slice(-1) : lent.length ? lent.slice(-1)
+    : TWEAK[id] && TWEAK[id].cat === "camera" ? bad(cam) : [];
   return said.map(x => x.replace(/^(skipped|warning): /, "")).join("; ");
 }
 // What a finished apply did, from its "on:" and "not on:" lines. Only a log without an "on:" line (an
@@ -1112,7 +1123,7 @@ function resultView(st, lines, asked, banner) {
   else if (known && !off.length) v.nodes.push(h("p", { text: "Nothing is picked now. What an apply can't turn off stays on until a reboot." }));
   const own = st.endI >= 0 ? lines.slice(0, st.endI) : lines;   // the apply's own lines, not what was written after it ended
   if (off.length) v.nodes.push(h("p", { text: "Not on:" }),
-    h("ul", {}, off.map(id => h("li", {}, h("strong", { text: (NAME[id] || id) + ": " }), whyOff(id, own) || "the log gives no reason"))));
+    h("ul", {}, off.map(id => h("li", {}, h("strong", { text: (NAME[id] || id) + ": " }), whyOff(id, own, on) || "the log gives no reason"))));
   const wl = whereList(on);
   if (wl) v.nodes.push(h("p", { class: "small", text: "Where to find them:" }), wl);
   return v;
@@ -1293,7 +1304,8 @@ function failed(st, lg) {
 function showErrorIn(box, e) { box.append(errorCard(e.title || "Error", detailOf(e.r))); }
 
 /* ---------------- actions ---------------- */
-// What an apply of these picks fetches first. A download already unpacked on the phone isn't fetched again.
+// What an apply of these picks fetches first. A download unpacked on the phone isn't fetched again while
+// it is still the one tweaks.sh pins (S.have).
 function downloadsFor(ids) {
   const seen = new Set(), list = [];
   for (const i of ids) {
@@ -1419,14 +1431,24 @@ async function onUnflag(e) {
    second. The page is then never inside one long ksu.exec call: if the manager runs a command inside
    the bridge call, nothing here (the busy dialog's count, a timeout) could move until that call ended.
    The command's output and exit code land in JOB_DIR. It moves to the root cgroup first, so Android
-   doesn't freeze it with the manager app when the user leaves the page (the AirDrop test asks them to). */
+   doesn't freeze it with the manager app when the user leaves the page (the AirDrop test asks them to).
+   A job outlives the page, so one may still be running when its button is tapped again (after a reload,
+   or after the "still running" note). That run is joined, not started a second time: two runs would
+   share the result files. A job counts as running while it has left no .rc and the pid in .pid is a
+   shell whose command line names that .pid file (after a reboot the number can be any process). One
+   older than twice its time limit is taken for stuck and a new run is started over it; the old one
+   then leaves no .rc, as only the run whose pid is in .pid writes one. */
 async function runJob(name, cmd, o) {
-  const base = JOB_DIR + "/" + name;
+  const base = JOB_DIR + "/" + name, files = [".pid", ".rc", ".out", ".err"].map(x => base + x).join(" ");
   const inner = "echo $$ > " + base + ".pid; echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null; "
-    + cmd + " > " + base + ".out 2> " + base + ".err; echo $? > " + base + ".rc";
-  const r = await exec("mkdir -p " + JOB_DIR + " && rm -f " + base + ".pid " + base + ".rc " + base + ".out " + base + ".err && "
-    + "{ s=$(command -v setsid); $s sh -c '" + inner + "' </dev/null >/dev/null 2>&1 & echo @@started; }", 15000);
-  if (r.errno !== 0 || !/@@started/.test(r.stdout)) return { state: "failed", r };
+    + cmd + " > " + base + ".out 2> " + base + ".err; rc=$?; [ \"$(cat " + base + ".pid 2>/dev/null)\" = $$ ] && echo $rc > " + base + ".rc";
+  const running = "[ ! -f " + base + ".rc ] && p=$(cat " + base + ".pid 2>/dev/null) && [ -n \"$p\" ] && "
+    + "[ $(( $(date +%s) - $(stat -c %Y " + base + ".pid 2>/dev/null || echo 0) )) -lt " + Math.round(o.maxMs / 500) + " ] && "
+    + "cat /proc/$p/cmdline 2>/dev/null | tr '\\0' ' ' | grep -qF '" + base + ".pid'";
+  const r = await exec("mkdir -p " + JOB_DIR + " && if " + running + "; then echo @@joined; else rm -f " + files + " && "
+    + "{ s=$(command -v setsid); $s sh -c '" + inner + "' </dev/null >/dev/null 2>&1 & echo @@started; }; fi", 15000);
+  if (r.errno !== 0 || !/@@(started|joined)/.test(r.stdout)) return { state: "failed", r };
+  if (/@@joined/.test(r.stdout) && o.joined) o.joined();
   const ask = "echo @@job; if [ -f " + base + ".rc ]; then cat " + base + ".rc; echo @@out; cat " + base + ".out 2>/dev/null; echo; echo @@err; cat " + base + ".err 2>/dev/null; "
     + "elif kill -0 \"$(cat " + base + ".pid 2>/dev/null)\" 2>/dev/null; then echo running; else echo gone; fi; true";
   const t0 = Date.now();
@@ -1470,6 +1492,7 @@ async function onReport(e) {
   const b = e.target, label = b.textContent; b.disabled = true; b.textContent = "Collecting…";
   const busy = busyDialog("Making the bug report…", "It checks every tweak against this phone and reads the recent system logs. This usually takes under a minute.");
   const j = await runJob("report", TW + " report", { maxMs: 300000,
+    joined: () => busy.note("A report started earlier is still being made; it shows here when it's done."),
     tick: ms => { if (ms > 90000) busy.note("Still working. A slow phone or a long log can take a few minutes; the file is saved in Download either way."); } });
   // On success the last line it prints is the report's path. The page shows and copies only the part
   // before the recorded log, which is most of the file and too long for an issue.
@@ -1507,7 +1530,8 @@ async function onAirdropTest(e) {
   if (!(await confirmDialog({ title: "Record an AirDrop test", body, ok: "Start" }))) return;
   const b = e.target, label = b.textContent; b.disabled = true; b.textContent = "Recording…";
   const busy = busyDialog("Recording: share with the Apple device now", "Gallery > Share > Quick Share > Share with Apple devices. Recording stops after " + AIRDROP_TEST_SECS + " s.");
-  const j = await runJob("airdrop-test", TW + " airdrop-test " + AIRDROP_TEST_SECS, { maxMs: (AIRDROP_TEST_SECS + 120) * 1000 });
+  const j = await runJob("airdrop-test", TW + " airdrop-test " + AIRDROP_TEST_SECS, { maxMs: (AIRDROP_TEST_SECS + 120) * 1000,
+    joined: () => busy.note("A test started earlier is still recording; its result shows here when it ends.") });
   busy(); b.disabled = false; b.textContent = label;
   if (jobTrouble(j, "Couldn't record the AirDrop test", "The AirDrop test is still running",
     "It's taking longer than usual. When it's done its log is in Download, named s23-ultra-tweaks-airdrop- and the time, and the next bug report has the result.")) return;
@@ -1727,14 +1751,17 @@ function installMock() {
     tick();
     let m;
     // a command started in the background (runJob), then asked about once a second
+    const jobMs = n => n === "report" ? 2500 : 4000;
     if (/\.pid; echo \$\$ > \/sys\/fs\/cgroup/.test(cmd) && (m = cmd.match(/\/webui\/([a-z0-9-]+)\.pid/))) {
+      const j = st.jobs[m[1]];
+      if (j && now() - j.at < jobMs(m[1]) && q.get("job") !== "gone") return [0, "@@joined\n", "", 200];   // still running: joined
       st.jobs[m[1]] = { at: now() }; save();
       return [0, "@@started\n", "", 200];
     }
     if (/^echo @@job;/.test(cmd) && (m = cmd.match(/\/webui\/([a-z0-9-]+)\.rc/))) {
       const j = st.jobs[m[1]], rep = m[1] === "report", bad = q.get("job");
       if (!j || bad === "gone") return [0, "@@job\ngone\n", "", 100];
-      if (now() - j.at < (rep ? 2500 : 4000)) return [0, "@@job\nrunning\n", "", 100];
+      if (now() - j.at < jobMs(m[1])) return [0, "@@job\nrunning\n", "", 100];
       if (bad === "fail") return [0, "@@job\n1\n@@out\n\n@@err\nmock: " + m[1] + " failed\n", "", 150];
       return [0, "@@job\n0\n@@out\n" + (rep ? REPORT : AIRDROP_RESULT) + "\n\n@@err\n", "", 150];
     }
