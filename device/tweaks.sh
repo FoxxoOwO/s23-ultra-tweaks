@@ -2464,7 +2464,7 @@ cw_aod_data() { a=$(aod_apk); case "$a" in /data/*) cw_ours "$a" && echo "$a" ;;
 cw_aod_on() { a=$(aod_apk); cw_patched aod "$a"; }   # the active AOD apk (built-in or a Store update) is patched
 sysui_restart() { p=$(pidof com.android.systemui) && kill $p; }   # persistent: Android starts it again at once
 # sysui_stable <uptime second, taken before the restart>: SystemUI came back and has kept one pid for 10 s.
-# The check runs at the end of the apply, so a SystemUI that started after the restart and is 10 s old by
+# The check runs late in the apply (cw_settle), so a SystemUI that started after the restart and is 10 s old by
 # then passes at once (its start time is field 22 of /proc/<pid>/stat, in 1/100 s since boot). Otherwise it's
 # looked at once a second until the same pid was there 10 times in a row, for up to a minute.
 sysui_stable() {
@@ -2493,6 +2493,13 @@ cw_rollback() {
   for cr_x in chargewatts wifi7icon; do
     has $cr_x && log "$cr_x: skipped: SystemUI didn't stay up with the patched copy, $cr_w. Apply again to retry; until then the apply at boot leaves it off"
   done
+}
+# cw_settle: the check of the patched SystemUI this apply restarted into (cw_check=1; cw_t0 is from before the
+# restart), done once: it's marked live when it stayed up and taken off again when it didn't.
+cw_settle() {
+  [ "${cw_check:-0}" = 1 ] || return 0
+  cw_check=0
+  if sysui_stable $cw_t0; then rm -f $CW_BAD; touch /dev/s23tweaks_cw; else cw_rollback; fi
 }
 # cw_bind <kind> <apk>: rebuild the patched copy from the stock APK + its tail and bind it read-only. The tail
 # is SystemUI.tail for systemui, AOD-<patched md5>.tail for aod (so the built-in and a Store update can both
@@ -3079,7 +3086,7 @@ $CF_PROFPS"
     restart_framework
     [ -n "$cwd" ] && has chargewatts && cw_bind aod "$(aod_apk)" && sysui_restart
   fi
-  # SystemUI restarts with the patched copy; it's marked live (and kept) only once it has stayed up, see below
+  # SystemUI restarts with the patched copy; it's marked live (and kept) only once it has stayed up (cw_settle)
   [ $cw_restart = 1 ] && { [ $restart = 1 ] || sysui_restart; { has chargewatts || has wifi7icon; } && cw_check=1; }
   if has hideksu; then hidemnt_start                                   # after the restart, so it catches the respawned apps
   elif hidemnt_running; then hidemnt_stop; log "hideksu: app mount-hiding stopped (not picked)"; fi
@@ -3095,16 +3102,16 @@ $CF_PROFPS"
   elif wx_stub; then pm uninstall $WX_PKG >/dev/null 2>&1 && log "weather: not picked; AI Core stub uninstalled"; fi
   if has dual5g; then dual5g_apply
   elif [ -f $D5G/applied ]; then log "dual5g: not picked; putting the original modem file back"; dual5g_restore; fi
-  has airdrop && airdrop_post
+  # airdrop_post is the one step left that can stop the apply (fail), so the patched SystemUI is checked before
+  # it: stopped without the check it would stay bound unmarked, and every later apply would restart it again
+  has airdrop && { cw_settle; airdrop_post; }
   if has wearretry; then wr_set on && log "wearretry: on; Play services no longer retries the watch while it's away (untested: if the watch stops reconnecting, unpick this)"
   elif wr_live; then wr_set off && log "wearretry: not picked; Play services' own watch retry setting is back"; fi
   [ $restart = 1 ] && statusbar_wifi_refresh   # the framework restart can drop the Wi-Fi status-bar icon
   # A patched SystemUI that keeps crashing must not stay bound, or be bound again at every boot: it counts as
-  # live once SystemUI has kept one pid for 10 s. Checked here, at the end, so those seconds mostly passed
-  # while the rest of the apply ran.
-  if [ $cw_check = 1 ]; then
-    if sysui_stable $cw_t0; then rm -f $CW_BAD; touch /dev/s23tweaks_cw; else cw_rollback; fi
-  fi
+  # live once SystemUI has kept one pid for 10 s. Checked here, at the end (without airdrop), so those seconds
+  # mostly passed while the rest of the apply ran.
+  cw_settle
   on=""; off=""; for x in $picks; do if is_on $x; then on="$on $x"; else off="$off $x"; fi; done
   log "on:${on:- none}"
   [ -n "$off" ] && log "not on:$off (the reason is in the lines above)"
