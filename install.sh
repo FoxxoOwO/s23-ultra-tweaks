@@ -28,6 +28,8 @@ die()  { printf '\033[31mError:\033[0m %s\n' "$*" >&2; exit $DIED; }
 # Any other way out than the end, a die or Ctrl-C is a command that failed under "set -e": say so, and
 # where, instead of stopping without a word. The ERR trap notes the place (-E: also inside functions).
 # The report goes to a copy of stderr, as bash 3.2 runs the exit trap with the failed command's redirections.
+# adb isn't given that copy (3>&-): the adb server its first call starts lives on, and holding the copy
+# it would keep "bash install.sh 2>&1 | tee log" waiting after the installer has finished.
 W=""; failed_at=""; exec 3>&2
 on_exit() {
   [ -z "$W" ] || rm -rf "$W"
@@ -62,7 +64,7 @@ case "${S23T_AUTO:-}" in ''|on|off) ;; *) die "S23T_AUTO is on or off, not '$S23
 [ -z "${S23T_SRC:-}" ] || [ -f "$S23T_SRC/device/tweaks.sh" ] || die "S23T_SRC: there is no device/tweaks.sh in $S23T_SRC"
 
 # ---- pick the phone ----
-devs=(); while read -r d; do devs+=("$d"); done < <(adb devices </dev/null | awk 'NR>1 && $2=="device" {print $1}')
+devs=(); while read -r d; do devs+=("$d"); done < <(adb devices </dev/null 3>&- | awk 'NR>1 && $2=="device" {print $1}')
 [ ${#devs[@]} -gt 0 ] || die "no phone found. Plug it in over USB, enable USB debugging and accept the prompt on the phone."
 if [ ${#devs[@]} -gt 1 ]; then
   SERIAL=""; for d in "${devs[@]}"; do if [ "$d" = "${ANDROID_SERIAL:-}" ]; then SERIAL=$d; fi; done   # adb's own way to name the phone
@@ -72,7 +74,7 @@ if [ ${#devs[@]} -gt 1 ]; then
     SERIAL=${devs[$((n-1))]}
   fi
 else SERIAL=${devs[0]}; fi
-a() { adb -s "$SERIAL" "$@" </dev/null; }
+a() { adb -s "$SERIAL" "$@" </dev/null 3>&-; }
 # sh_ COMMAND: what the command prints on the phone. One that fails there (a grep that finds nothing, a
 # file that isn't there) just prints nothing; under "set -e" and pipefail it must not end the installer.
 sh_() { a shell "$@" | tr -d '\r' || true; }
@@ -380,8 +382,10 @@ follow() {
   return 0
 }
 # An apply that is already running (the one at boot, or one started on the module page) is followed to
-# its end before anything is copied over its code or started. $theirs is how it ended.
-theirs=""
+# its end before anything is copied over its code or started. $theirs is how it ended. That can stand
+# for this run's own apply only if the same code made it: $same_code is 0 once this run has changed
+# the files on the phone.
+theirs=""; same_code=1
 follow_theirs() {
   info "The phone is applying tweaks already (started at boot or from the module page). Its progress first:"
   follow 4020 other
@@ -414,6 +418,8 @@ if peek && [ $busy = 1 ]; then follow_theirs; fi
 say "Copying to the phone..."
 a shell "su -c 'mkdir -p $PHONE_DIR'"
 a push "$W/src/device/." /data/local/tmp/s23tweaks_new >/dev/null
+# Does the copy change any file? Only the phone's own "same" says it doesn't; no answer counts as changed.
+[ "$(sh_ "su -c 'cd /data/local/tmp/s23tweaks_new && [ -f tweaks.sh ] && for f in \$(find . -type f); do cmp -s \$f $PHONE_DIR/\$f || exit 1; done && echo same'" 2>/dev/null)" = same ] || same_code=0
 # cp -F takes each old file away before writing the new one, so a program that is still running from
 # the old one (hideksu's files/hidemnt) keeps its file instead of making the copy fail as "text file
 # busy". A cp without -F copies as before.
@@ -434,10 +440,12 @@ wait_s=420; [ $needs_dl = 0 ] || wait_s=$((wait_s + 900))   # downloads
 case " $picked " in *" callscreen "*) wait_s=$((wait_s + 2700)) ;; esac   # 3.1 GB download + install
 tries=0
 while :; do
-  # the apply that was running had these very picks: its result is ours, nothing is applied twice
+  # the apply that was running had these very picks and ran this very code: its result is ours, nothing
+  # is applied twice
   if [ "$theirs" = done ] || [ "$theirs" = failed ]; then
     if same_picks "$(sh_ "su -c 'cat $PHONE_DIR/choices 2>/dev/null'")" "$picked"; then
-      info "That apply had the same picks, so they aren't applied a second time."; result=$theirs; break
+      if [ $same_code = 1 ]; then info "That apply had the same picks, so they aren't applied a second time."; result=$theirs; break; fi
+      info "The tweak files on the phone were just updated, so the picks are applied again with the new ones."
     fi
   fi
   rc=0; start_apply || rc=$?
