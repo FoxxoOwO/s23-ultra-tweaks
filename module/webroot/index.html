@@ -130,6 +130,7 @@ h1 { font-size: 22px; line-height: 1.2; margin: 0; font-weight: 650; letter-spac
   font-size: 11.5px; font-weight: 650; padding: 1px 8px; border-radius: 999px;
   background: var(--ok-soft); color: var(--ok); letter-spacing: .01em;
 }
+.badge.keep { background: var(--surface-2); color: var(--text-2); }
 
 /* switch row */
 .row { display: flex; align-items: center; gap: 14px; padding: 12px 16px; min-height: 56px; }
@@ -167,8 +168,13 @@ h1 { font-size: 22px; line-height: 1.2; margin: 0; font-weight: 650; letter-spac
 .btn.ghost { background: transparent; border-color: transparent; color: var(--accent); min-height: 44px; padding: 0 10px; }
 .btn.block { display: flex; width: 100%; }
 .btns { display: grid; gap: 10px; padding: 0 16px 16px; }
-.apply-bar { margin: 0 0 14px; }
-.apply-bar .hint { margin: 8px 2px 0; font-size: 13px; color: var(--text-2); }
+/* stays at the bottom of the screen while the list above it scrolls */
+.apply-bar {
+  position: sticky; bottom: 0; z-index: 5; margin: 0 -16px 14px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  background: var(--bg); border-top: 1px solid var(--border);
+}
+.card .card-hint { margin: 0; padding: 0 16px 14px; font-size: 13px; color: var(--text-2); }
 
 /* notices */
 .notice { border-radius: var(--radius); padding: 14px 16px; margin: 0 0 14px; border: 1px solid transparent; }
@@ -215,6 +221,8 @@ details .inner { padding: 0 16px 14px; }
 
 /* progress */
 .status-line { display: flex; align-items: center; gap: 12px; padding: 14px 16px; font-weight: 600; }
+.status-line .secs { font-weight: 500; color: var(--text-2); }
+.card .step { margin: -8px 0 10px; padding: 0 16px 0 50px; font-size: 13.5px; color: var(--text-2); overflow-wrap: anywhere; }
 .spinner {
   width: 22px; height: 22px; flex: none; border-radius: 50%;
   border: 3px solid var(--accent-soft); border-top-color: var(--accent); animation: spin .9s linear infinite;
@@ -222,6 +230,7 @@ details .inner { padding: 0 16px 14px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
 .log { list-style: none; margin: 0; padding: 0 16px 14px; font-size: 13.5px; }
+.log.live { max-height: 46vh; overflow-y: auto; }   /* while applying: its own scroll area, so the status above stays in view */
 .log li { padding: 6px 0 6px 18px; position: relative; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .log li:first-child { border-top: 0; }
 .log li::before { content: ""; position: absolute; left: 2px; top: 13px; width: 7px; height: 7px; border-radius: 50%; background: var(--border); }
@@ -246,6 +255,7 @@ details .inner { padding: 0 16px 14px; }
 .dialog h3 { margin: 0 0 10px; font-size: 19px; }
 .dialog p { margin: 0 0 10px; }
 .dialog .sel { color: var(--text-2); font-size: 14px; }
+.dialog .sel strong { color: var(--text); font-weight: 600; }
 .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 
 .toast {
@@ -274,6 +284,7 @@ details .inner { padding: 0 16px 14px; }
 
   <!-- Main view -->
   <main id="main" hidden>
+    <div id="alerts"></div>
     <section class="card" aria-labelledby="h-tweaks">
       <h2 id="h-tweaks">Tweaks</h2>
       <div id="tweaks"></div>
@@ -289,11 +300,11 @@ details .inner { padding: 0 16px 14px; }
           <input type="checkbox" role="switch" class="switch" id="autostart" aria-labelledby="as-label" aria-describedby="as-desc">
         </label>
       </div>
+      <p class="card-hint" id="persist-hint"></p>
     </section>
 
     <div class="apply-bar">
       <button class="btn primary block" id="apply" type="button">Apply</button>
-      <p class="hint">A reboot undoes everything except persistent tweaks (Call screening, Dual SIM 5G, Lock screen weather effect, Director's view, No national roaming, Gboard Rambler, Watch battery fix and AirDrop's Play services flags — all undone when un-picked or removed); with “Apply at every boot” on, the rest comes back about a minute after boot.</p>
     </div>
 
     <section class="card" aria-labelledby="h-status">
@@ -318,9 +329,12 @@ details .inner { padding: 0 16px 14px; }
   <section id="progress" hidden>
     <div class="card">
       <h2 id="p-title">Applying</h2>
-      <div class="status-line" id="p-status" role="status" aria-live="polite">
-        <div class="spinner" aria-hidden="true"></div><span id="p-status-text">Starting…</span>
+      <div class="status-line" id="p-status">
+        <div class="spinner" id="p-spin" aria-hidden="true"></div>
+        <span id="p-status-text" role="status" aria-live="polite">Starting…</span>
+        <span class="secs" id="p-secs" aria-hidden="true"></span>
       </div>
+      <p class="step" id="p-step" hidden></p>
       <div class="card-pad" id="p-note-box" style="padding-top:0">
         <p class="muted small" id="p-note"></p>
       </div>
@@ -348,6 +362,8 @@ const TW = "sh " + MODDIR + "/tweaks.sh";
 const STATE_DIR = "/data/adb/s23tweaks";
 const LOG = STATE_DIR + "/tweaks.log";
 const BOOTLOG = STATE_DIR + "/boot.log";
+const DL_DIR = STATE_DIR + "/dl";        // a download in progress is a *.part file here
+const JOB_DIR = STATE_DIR + "/webui";    // output of the commands this page starts in the background
 const POLL_MS = 1500;
 const DISMISS_KEY = "s23t.dismissed";
 
@@ -359,18 +375,21 @@ const CATS = [
   { id: "system", name: "Battery and settings" },
   { id: "carrier", name: "Carrier" },
 ];
+// dl: download size in MB (pay: whose download it shares). persist: what a reboot doesn't undo;
+// "unpick" = un-pick it and apply to undo, "remove" = it stays until the module is removed.
+// keeps: the part that stays, when that isn't the whole tweak.
 const TWEAKS = [
-  { id: "airdrop", cat: "connect", name: "AirDrop", desc: "Quick Share → Share with Apple devices (S24 Wi-Fi driver + Google's Mosey; 20 MB download)" },
+  { id: "airdrop", cat: "connect", dl: 20, persist: "remove", keeps: "AirDrop's Play services flags", name: "AirDrop", desc: "Quick Share → Share with Apple devices (S24 Wi-Fi driver + Google's Mosey; 20 MB download)" },
   { id: "wifi7", cat: "connect", name: "Wi-Fi 7 multi-link", desc: "Wi-Fi 7 multi-link (MLO) with Wi-Fi 7 routers; needs AirDrop" },
-  { id: "wifi7icon", cat: "connect", name: "Wi-Fi 7 status icon", desc: "On a Wi-Fi 7 (802.11be) connection the status bar shows Samsung's own Wi-Fi 7 icon instead of the Wi-Fi 6 one. The icon and drawables are already in SystemUI; this just lets it pick them. Experimental: it shares the patched SystemUI with Charging watts (checked by MD5; so far S918WVLU8GZIF's and S918BXXUAGZIF's)." },
+  { id: "wifi7icon", cat: "connect", dl: 17, pay: "chargewatts", name: "Wi-Fi 7 status icon", desc: "On a Wi-Fi 7 (802.11be) connection the status bar shows Samsung's own Wi-Fi 7 icon instead of the Wi-Fi 6 one. The icon and drawables are already in SystemUI; this just lets it pick them. Experimental: it shares the patched SystemUI with Charging watts (checked by MD5; so far S918WVLU8GZIF's and S918BXXUAGZIF's)." },
   { id: "hotspot6g", cat: "connect", name: "6 GHz hotspot", desc: "6 GHz Mobile Hotspot (Wi-Fi 6E, 160 MHz): Mobile Hotspot → Band → 6 GHz, needs WPA3. Doesn't change the phone's country, so Samsung Wallet keeps working; restarts the framework once" },
-  { id: "logvideo", cat: "camera", name: "Log video", desc: "Log recording in Pro video (10-bit HEVC)" },
-  { id: "camextras", cat: "camera", name: "Director's view and horizon lock", desc: "Director's view (front and back camera at once) and Super steady's horizontal lock, which levels small tilts (up to about 20°), not a full 360° turn" },
-  { id: "camerahdr", cat: "camera", name: "Camera HDR processing", desc: "Puts back the multi-frame and low-light HDR steps One UI 9 removed (untested; 21 MB download)" },
-  { id: "hdr2023", cat: "camera", name: "2023 ArcSoft HDR", desc: "The One UI 6 (2023) hybrid and bracketed HDR engines instead of today's. Ticking Camera leaves it out; pick it yourself (28 MB download)" },
+  { id: "logvideo", cat: "camera", dl: 30, name: "Log video", desc: "Log recording in Pro video (10-bit HEVC)" },
+  { id: "camextras", cat: "camera", persist: "remove", keeps: "Director's view", name: "Director's view and horizon lock", desc: "Director's view (front and back camera at once) and Super steady's horizontal lock, which levels small tilts (up to about 20°), not a full 360° turn" },
+  { id: "camerahdr", cat: "camera", dl: 21, name: "Camera HDR processing", desc: "Puts back the multi-frame and low-light HDR steps One UI 9 removed (untested; 21 MB download)" },
+  { id: "hdr2023", cat: "camera", dl: 28, name: "2023 ArcSoft HDR", desc: "The One UI 6 (2023) hybrid and bracketed HDR engines instead of today's. Ticking Camera leaves it out; pick it yourself (28 MB download)" },
   { id: "autoframe", cat: "camera", name: "4K auto framing", desc: "The S24's UHD setting for auto framing in video. Reported to make the camera fail on an S918B, so ticking Camera leaves it out" },
   { id: "tenbit", cat: "camera", name: "Front-camera 10-bit for apps", desc: "Any app (Camera2) can record 10-bit HDR (HLG10) video with the selfie cameras, as with the rear ones. Patches a copy of the phone's own camera driver; the first apply takes about 15 s longer" },
-  { id: "wideflash", cat: "camera", name: "Flash on 0.6× ultrawide", desc: "Unlocks flash in Photo and torch in Video on the 0.6× ultrawide lens, plus its Camera Assistant toggle." },
+  { id: "wideflash", cat: "camera", persist: "unpick", keeps: "the wide-lens flash setting", name: "Flash on 0.6× ultrawide", desc: "Unlocks flash in Photo and torch in Video on the 0.6× ultrawide lens, plus its Camera Assistant toggle." },
   { id: "prowbtint", cat: "camera", name: "White-balance tint in Pro", desc: "The Tint slider next to the colour temperature in Pro and Pro video's white balance" },
   { id: "zoomrocker", cat: "camera", name: "Video zoom rocker", desc: "The smooth zoom rocker/slider in the standard Video mode" },
   { id: "videosoftening", cat: "camera", name: "Video softening", desc: "Camera Assistant's Video softening (Off / Medium / High), which reduces over-sharpening in video" },
@@ -382,27 +401,27 @@ const TWEAKS = [
   { id: "profps", cat: "camera", name: "Frame-rate unlocks", desc: "24 fps in standard Video (FHD, UHD and 8K, rear and front); Pro video 4K/21:9 25/48/50/100/120, FHD 25/48/50/100 and 8K 25, with the 10× super tele unhidden at 25/48/50 on the patched Camera; and Slow motion 4K120/FHD120 with the FHD240 entry rebuilt. The Pro rates and Slow motion are XML-only; 24 fps and the 10× need a stock Samsung Camera the patch knows, so with a Galaxy Store update or an unknown Camera those two are skipped and the rest still applies." },
   { id: "uhd60lenses", cat: "camera", name: "4K60 on all lenses", desc: "Keeps the 0.6×, 1×, 3× and 10× lens buttons available in standard Video at UHD 60 fps: flips seamless-zoom-support on that resolution's entry in camera-feature.xml instead of falling back to a remosaic crop. Experimental, not in Camera Tweaks: reported to give no stabilization at 3× and 10×, and the preview can freeze while zooming (4K60 has no seamless-zoom map yet)" },
   { id: "display", cat: "display", name: "Full-screen AOD", desc: "The lock screen wallpaper on Always On Display, and AOD brightness that follows the room light" },
-  { id: "colortone", cat: "display", name: "Adaptive color tone", desc: "Display colour follows the room light, as on the S24 (1 MB download)" },
+  { id: "colortone", cat: "display", dl: 1, name: "Adaptive color tone", desc: "Display colour follows the room light, as on the S24 (1 MB download)" },
   { id: "vulkan", cat: "display", name: "Vulkan rendering", desc: "Apps draw with Vulkan instead of OpenGL, as on the S24. Can make some lock screen animations (stretchable clocks) stutter more; unpick it if so." },
-  { id: "weather", cat: "display", name: "Lock screen weather effect", desc: "Rain, snow, fog or sun animated over your lock screen wallpaper, following Samsung Weather. Brings back the Weather button in the lock screen editor (installs a 12 KB AI Core stub app; the AI-generated weather wallpapers stay off)" },
-  { id: "chargewatts", cat: "display", name: "Charging watts", desc: "The charging line on the lock screen, the Always On Display and the charging notification also shows the power going into the battery next to the most the current charging step allows, and why: \"63% • 27.1 / 27 W (drops at 80%)\", \"63% • 10.8 / 27 W (phone warm)\", \"92% • 7.2 / 20 W (tapering at 92%)\". On a 45 W charger the phone takes about 37 W only below 23%; each step above takes less. Experimental: it swaps in a patched SystemUI (checked by MD5; so far S918WVLU8GZIF's and S918BXXUAGZIF's) and Always On Display (the built-in 8.9.65.90, or the Galaxy Store's 8.9.67.3; another version gets the lock screen and notification only). 17 MB download." },
-  { id: "galaxyai", cat: "ai", name: "Now Brief, Creative Studio, Call Assist", desc: "The S24's newer builds of these three Galaxy AI apps (219 MB download)" },
-  { id: "highlights", cat: "ai", name: "Notification highlights", desc: "Galaxy AI sorts important notifications to the top of the panel and summarizes long or repeated chats, on the phone. It also reveals the page (Settings > Notifications > Advanced settings > Notification highlights) that this build hides, so you can see both switches; summaries need a Samsung account, Language Core and one of the listed messaging apps, and appear while the screen is off." },
-  { id: "audioeraser", cat: "ai", name: "Audio Eraser", desc: "Remove wind, noise, music or voices from videos in Gallery (34 MB download)" },
-  { id: "settingssearch", cat: "ai", name: "Settings search", desc: "The S24's new Settings search bar; natural-language answers stay off (10 MB download)" },
-  { id: "callscreen", cat: "ai", name: "Call screening", desc: "Installs Samsung Language Core: screening, greeting, voice messages and the AI summary work; AI replies are untested. Stays after a reboot (3.1 GB download; Wi-Fi recommended)" },
-  { id: "nowbriefnews", cat: "ai", name: "Now Brief news", desc: "Now Brief's News card (top stories for the SIM's country). Now Brief shows it only when Samsung News is installed, so this installs Samsung's own Samsung News from the Galaxy Store (36 MB; kept only if signed by Samsung). Stays after a reboot; unpicking uninstalls it" },
+  { id: "weather", cat: "display", persist: "unpick", keeps: "the weather effect's AI Core stub app", name: "Lock screen weather effect", desc: "Rain, snow, fog or sun animated over your lock screen wallpaper, following Samsung Weather. Brings back the Weather button in the lock screen editor (installs a 12 KB AI Core stub app; the AI-generated weather wallpapers stay off)" },
+  { id: "chargewatts", cat: "display", dl: 17, name: "Charging watts", desc: "The charging line on the lock screen, the Always On Display and the charging notification also shows the power going into the battery next to the most the current charging step allows, and why: \"63% • 27.1 / 27 W (drops at 80%)\", \"63% • 10.8 / 27 W (phone warm)\", \"92% • 7.2 / 20 W (tapering at 92%)\". On a 45 W charger the phone takes about 37 W only below 23%; each step above takes less. Experimental: it swaps in a patched SystemUI (checked by MD5; so far S918WVLU8GZIF's and S918BXXUAGZIF's) and Always On Display (the built-in 8.9.65.90, or the Galaxy Store's 8.9.67.3; another version gets the lock screen and notification only). 17 MB download." },
+  { id: "galaxyai", cat: "ai", dl: 219, name: "Now Brief, Creative Studio, Call Assist", desc: "The S24's newer builds of these three Galaxy AI apps (219 MB download)" },
+  { id: "highlights", cat: "ai", persist: "unpick", keeps: "Notification highlights' settings", name: "Notification highlights", desc: "Galaxy AI sorts important notifications to the top of the panel and summarizes long or repeated chats, on the phone. It also reveals the page (Settings > Notifications > Advanced settings > Notification highlights) that this build hides, so you can see both switches; summaries need a Samsung account, Language Core and one of the listed messaging apps, and appear while the screen is off." },
+  { id: "audioeraser", cat: "ai", dl: 34, name: "Audio Eraser", desc: "Remove wind, noise, music or voices from videos in Gallery (34 MB download)" },
+  { id: "settingssearch", cat: "ai", dl: 10, name: "Settings search", desc: "The S24's new Settings search bar; natural-language answers stay off (10 MB download)" },
+  { id: "callscreen", cat: "ai", dl: 3100, persist: "remove", name: "Call screening", desc: "Installs Samsung Language Core: screening, greeting, voice messages and the AI summary work; AI replies are untested. Stays after a reboot (3.1 GB download; Wi-Fi recommended)" },
+  { id: "nowbriefnews", cat: "ai", dl: 36, persist: "unpick", name: "Now Brief news", desc: "Now Brief's News card (top stories for the SIM's country). Now Brief shows it only when Samsung News is installed, so this installs Samsung's own Samsung News from the Galaxy Store (36 MB; kept only if signed by Samsung). Stays after a reboot; unpicking uninstalls it" },
   { id: "bargein", cat: "ai", name: "Bixby barge-in", desc: "Talk over Bixby while it answers, as on the S24 (untested)" },
-  { id: "rambler", cat: "ai", name: "Gboard Rambler", desc: "The Pixel 10 and 11's Rambler voice typing in Gboard: Gemini turns natural speech into clean text, drops filler words and takes spoken edits (\u201cchange blue to green\u201d). Sets Gboard's own local flag overrides, the same set PixelBoard uses; needs Gboard 18 and an internet connection, and Google may limit daily use. Undo: un-pick it and apply." },
+  { id: "rambler", cat: "ai", persist: "unpick", name: "Gboard Rambler", desc: "The Pixel 10 and 11's Rambler voice typing in Gboard: Gemini turns natural speech into clean text, drops filler words and takes spoken edits (\u201cchange blue to green\u201d). Sets Gboard's own local flag overrides, the same set PixelBoard uses; needs Gboard 18 and an internet connection, and Google may limit daily use. Undo: un-pick it and apply." },
   { id: "battery", cat: "system", name: "Battery health", desc: "Settings → Battery → Battery information shows health and cycle count" },
   { id: "features", cat: "system", name: "Power schedule and louder calls", desc: "Louder VoIP calls; the Auto power on/off schedule shows only on Chinese (CN) models" },
-  { id: "wearretry", cat: "system", name: "Watch battery fix", desc: "Play services stops retrying a Galaxy Watch every few seconds while the watch is away or not answering, which can drain the phone overnight. Needs AirDrop's download (untested)" },
-  { id: "hideksu", cat: "system", name: "HideKSU", desc: "Hide the KernelSU root manager from apps, so root-aware apps (CRED, banking) stop crashing. The launcher icon and DFRoot's boot root keep working (patched services.jar; needs the KernelSU manager installed; 12 MB download). Also hides the module's own mounts from user-installed apps automatically (keeping them for preinstalled system/Samsung apps; optional overrides in /data/adb/s23tweaks/hide-apps.txt), so mount-scanning detectors don't see the tweaks" },
+  { id: "wearretry", cat: "system", persist: "unpick", name: "Watch battery fix", desc: "Play services stops retrying a Galaxy Watch every few seconds while the watch is away or not answering, which can drain the phone overnight. Needs AirDrop's download (untested)" },
+  { id: "hideksu", cat: "system", dl: 12, name: "HideKSU", desc: "Hide the KernelSU root manager from apps, so root-aware apps (CRED, banking) stop crashing. The launcher icon and DFRoot's boot root keep working (patched services.jar; needs the KernelSU manager installed; 12 MB download). Also hides the module's own mounts from user-installed apps automatically (keeping them for preinstalled system/Samsung apps; optional overrides in /data/adb/s23tweaks/hide-apps.txt), so mount-scanning detectors don't see the tweaks" },
   { id: "callrec", cat: "carrier", name: "Call recording", desc: "Call recording in the Samsung Phone app" },
-  { id: "india", cat: "carrier", name: "India carrier config (Airtel, Jio)", desc: "For Indian SIMs: the Indian carrier settings with the Use 5G standalone networks switch, call recording, Smart IVR and message cards, plus Samsung Wallet India (UPI, DigiLocker, transit) and the 6 GHz hotspot — it reports the phone as the Indian model while on (reverts on reboot; the sales code on disk is untouched, adding bank cards may still fail)" },
-  { id: "dual5g", cat: "carrier", name: "Dual SIM 5G", desc: "5G standalone on both SIMs at once, instead of only the one set for mobile data. Adds your SIMs' country to the modem's 5G+5G list (Samsung allows it only in China and Costa Rica). This one stays after a reboot until you un-pick it; the original modem file is backed up first, to Download/s23tweaks-modem-backup. The modem restarts once (~15 s without signal)." },
+  { id: "india", cat: "carrier", persist: "unpick", keeps: "India carrier config's block on the carrier-switch prompt", name: "India carrier config (Airtel, Jio)", desc: "For Indian SIMs: the Indian carrier settings with the Use 5G standalone networks switch, call recording, Smart IVR and message cards, plus Samsung Wallet India (UPI, DigiLocker, transit) and the 6 GHz hotspot — it reports the phone as the Indian model while on (reverts on reboot; the sales code on disk is untouched, adding bank cards may still fail)" },
+  { id: "dual5g", cat: "carrier", persist: "unpick", name: "Dual SIM 5G", desc: "5G standalone on both SIMs at once, instead of only the one set for mobile data. Adds your SIMs' country to the modem's 5G+5G list (Samsung allows it only in China and Costa Rica). This one stays after a reboot until you un-pick it; the original modem file is backed up first, to Download/s23tweaks-modem-backup. The modem restarts once (~15 s without signal)." },
   { id: "nronly", cat: "carrier", name: "LTE only and 5G only", desc: "Adds LTE only and 5G only to Network mode for both SIMs (Settings → Connections → Mobile networks). Samsung's Mobile networks screen has both options but shows them only for carriers that ask for them; this adds those two carrier flags to the phone's carrier features. 5G only means 5G standalone: no signal where your carrier has no standalone 5G, and calls need VoNR. Undo: un-pick it and apply." },
-  { id: "natroam", cat: "carrier", name: "No national roaming (India)", desc: "Indian SIMs on another circle's network of the same operator (an Airtel SIM from another state, say) no longer show as roaming: no R icon, and the Data roaming switch no longer applies. National roaming has been free in India since 2017. Roaming abroad still shows. Writes a carrier config override in the Phone app's storage; un-pick it and apply to remove it." },
+  { id: "natroam", cat: "carrier", persist: "unpick", name: "No national roaming (India)", desc: "Indian SIMs on another circle's network of the same operator (an Airtel SIM from another state, say) no longer show as roaming: no R icon, and the Data roaming switch no longer applies. National roaming has been free in India since 2017. Roaming abroad still shows. Writes a carrier config override in the Phone app's storage; un-pick it and apply to remove it." },
 ];
 // Camera Tweaks: the camera features added in this fork, shown as one option. The tweaks stay
 // independent in tweaks.sh and in the saved picks; the page only groups them.
@@ -414,7 +433,20 @@ const BUNDLES = [
 const BUNDLE_OF = {};
 for (const b of BUNDLES) for (const id of b.ids) BUNDLE_OF[id] = b;
 const NAME = Object.fromEntries(TWEAKS.map(t => [t.id, t.name]));
+const TWEAK = Object.fromEntries(TWEAKS.map(t => [t.id, t]));
 const IDS = TWEAKS.map(t => t.id);
+// Tweaks an apply can't turn off: un-picked, they stay on until a reboot. This is tweaks.sh's
+// STAYS_TILL_REBOOT, which the page reads from the module together with the phone's state; the copy
+// here is used only when that read gives nothing.
+const STAYS_FALLBACK = "airdrop wifi7 battery india callrec vulkan audioeraser hdr2023 colortone highlights tenbit galaxyai settingssearch hideksu profps".split(" ");
+// Tweaks that never make Android (the framework) restart. An apply re-applies every pick, so the
+// black-screen warning is left out only when every pick, and everything that's on now, is in this list.
+const NO_FRAMEWORK_RESTART = ["tenbit", "callscreen", "nowbriefnews", "dual5g", "wearretry", "rambler", "chargewatts", "wifi7icon"];
+// the helper daemons "probe" can report as not running ("dead")
+const HELPERS = {
+  hidemnt: "HideKSU's mount hiding", loop: "AirDrop's Mosey service", guard: "AirDrop's Wi-Fi crash guard",
+  moseyheal: "AirDrop's Mosey repair", recorder: "the log recorder",
+};
 
 const WHERE = {
   airdrop: ["AirDrop", "On the Apple device set AirDrop to Everyone for 10 minutes; on the S23 share → Quick Share → Share with Apple devices."],
@@ -460,6 +492,7 @@ const WHERE = {
   wifi7icon: ["Wi-Fi 7 status icon", "Connect to a Wi-Fi 7 (802.11be) router: the status bar Wi-Fi icon gets the \"7\" badge instead of showing Wi-Fi 6. It updates when the connection changes. Experimental: if the status bar misbehaves, unpick it and apply."],
 };
 
+// shown with an apply this page didn't start, whose picks it doesn't know
 const CONFIRM_TEXT = "Wi-Fi and the hotspot drop for ~30 s (AirDrop/Wi-Fi 7), and the screen goes black for ~30 s while Android restarts. This page closes during that; reopen it to see the result.";
 
 /* ---------------- small helpers ---------------- */
@@ -481,26 +514,46 @@ function toast(msg) {
   try { if (window.ksu && typeof ksu.toast === "function") { ksu.toast(String(msg)); return; } } catch (e) { /* fall through */ }
 }
 function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+// "a", "a and b", "a, b and c"
+function listText(a) { return a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]; }
+// megabytes the way the descriptions write them: "219 MB", "3.1 GB"
+function fmtMB(mb) { return mb >= 1000 ? Math.round(mb / 100) / 10 + " GB" : Math.round(mb) + " MB"; }
+// Names for a list of tweaks. A bundle's tweaks show as the bundle, with a count when the list
+// holds only some of them.
 function namesOf(ids) {
   const out = [], seen = new Set();
   for (const i of ids) {
     const b = BUNDLE_OF[i];
-    if (b) { if (seen.has(b.id)) continue; seen.add(b.id); out.push(b.name); }
-    else out.push(NAME[i] || i);
+    if (!b) { out.push(NAME[i] || i); continue; }
+    if (seen.has(b.id)) continue;
+    seen.add(b.id);
+    const n = b.ids.filter(x => ids.includes(x)).length;
+    out.push(n < b.ids.length ? b.name + " (" + n + " of " + b.ids.length + ")" : b.name);
   }
   return out.join(", ");
 }
 function validIds(ids) { return ids.filter(i => IDS.includes(i)); }
 
 /* ---------------- ksu.exec wrapper ---------------- */
-let cbn = 0;
-function exec(cmd, timeoutMs) {
-  timeoutMs = timeoutMs || 30000;
+// The manager may run a command inside the bridge call itself, which stops this page's thread until the
+// command ends (not measured yet). So before each call the browser gets to draw what was just changed:
+// a busy dialog, a button's new label. With a bridge that answers at once this costs one frame.
+function painted() {
   return new Promise(resolve => {
-    if (!hasKsu()) {
-      resolve({ errno: -1, stdout: "", stderr: "The KernelSU bridge (window.ksu) is not available.", noksu: true });
-      return;
-    }
+    let gone = false;
+    const go = () => { if (!gone) { gone = true; resolve(); } };
+    try { if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(go, 0)); } catch (e) { /* the timer below does it */ }
+    setTimeout(go, 50);
+  });
+}
+let cbn = 0;
+async function exec(cmd, timeoutMs) {
+  timeoutMs = timeoutMs || 30000;
+  if (!hasKsu()) return { errno: -1, stdout: "", stderr: "The KernelSU bridge (window.ksu) is not available.", noksu: true };
+  await painted();
+  return new Promise(resolve => {
     const cb = "s23tcb" + (cbn++);
     let settled = false;
     const timer = setTimeout(() => {
@@ -536,46 +589,123 @@ function detailOf(r) {
 }
 
 /* ---------------- module calls ---------------- */
+// One call to the phone can answer several questions: each part's output follows a line "@@name".
+const PARTS = {
+  probe: TW + " probe; prc=$?; echo; echo @@proberc; echo $prc",
+  // has a pick list ever been saved? (An apply with nothing picked saves an empty one.)
+  saved: "[ -f " + STATE_DIR + "/choices ] && echo 1 || echo 0",
+  // tweaks.sh's own list of what an apply can't turn off
+  stays: "sed -n 's/^STAYS_TILL_REBOOT=\"\\(.*\\)\"$/\\1/p' " + MODDIR + "/tweaks.sh 2>/dev/null | head -n 1",
+  // the downloads already unpacked on the phone
+  have: "ls -d " + STATE_DIR + "/payload/*/.sha256 2>/dev/null",
+  // 1 while an apply holds the lock. Asked before the log is read, so an apply that ended on its own
+  // has its DONE or FAILED line in the log read after it.
+  applying: TW + " applying 2>/dev/null; echo",
+  clock: "cat /proc/uptime; date +%s; stat -c %Y " + LOG + " 2>/dev/null || echo 0; cat /proc/sys/kernel/random/boot_id 2>/dev/null",
+  dl: "stat -c '%s %n' " + DL_DIR + "/* 2>/dev/null",
+  log: "cat " + LOG + " 2>/dev/null",
+};
+function partsCmd(names) { return names.map(n => "echo @@" + n + "; " + PARTS[n]).join("; ") + "; true"; }
+// last: the part printed last; nothing after its marker is taken for another marker
+function partsOf(stdout, last) {
+  const out = {};
+  let cur = null, open = true;
+  for (const l of String(stdout).split("\n")) {
+    const m = open && l.match(/^@@([a-z]+)$/);
+    if (m) { cur = out[m[1]] = []; open = m[1] !== last; continue; }
+    if (cur) cur.push(l.replace(/\r$/, ""));
+  }
+  return out;
+}
+
+function parseProbe(out) {
+  const line = String(out).trim().split("\n").filter(Boolean).pop() || "";
+  try { const j = JSON.parse(line); return j && Array.isArray(j.tweaks) ? j : null; } catch (e) { return null; }
+}
 async function probe() {
   const r = await exec(TW + " probe", 20000);
   if (r.errno !== 0) throw new ExecError(r.timeout ? "Reading the phone's state timed out" : "Couldn't read the phone's state", r);
-  const line = r.stdout.trim().split("\n").filter(Boolean).pop() || "";
-  let j;
-  try { j = JSON.parse(line); } catch (e) { j = null; }
-  if (!j || !Array.isArray(j.tweaks)) throw new ExecError("The module's answer couldn't be read", { stderr: "probe printed:\n" + (r.stdout || "(nothing)") + (r.stderr ? "\n" + r.stderr : "") });
+  const j = parseProbe(r.stdout);
+  if (!j) throw new ExecError("The module's answer couldn't be read", { stderr: "probe printed:\n" + (r.stdout || "(nothing)") + (r.stderr ? "\n" + r.stderr : "") });
   return j;
 }
 
-// tweaks.log plus enough clock data to tell whether it's from this boot
-async function readLog(timeoutMs) {
-  const cmd = "cat /proc/uptime; date +%s; stat -c %Y " + LOG + " 2>/dev/null || echo 0; echo ---; cat " + LOG + " 2>/dev/null; true";
-  const r = await exec(cmd, timeoutMs || 10000);
-  if (r.errno !== 0) throw new ExecError("Couldn't read the progress log", r);
-  const all = r.stdout.split("\n");
-  const sep = all.indexOf("---");
-  const head = all.slice(0, sep < 0 ? 3 : sep);
-  const uptime = parseFloat(head[0]) || 0, now = parseInt(head[1], 10) || 0, mtime = parseInt(head[2], 10) || 0;
-  const lines = (sep < 0 ? [] : all.slice(sep + 1)).map(l => l.replace(/\r$/, "")).filter(l => l.trim()).map(l => {
+// tweaks.log, enough clock data to tell whether it's from this boot, whether an apply is running, and
+// the files being downloaded
+function logFrom(p) {
+  const c = p.clock || [];
+  const uptime = parseFloat(c[0]) || 0, now = parseInt(c[1], 10) || 0, mtime = parseInt(c[2], 10) || 0;
+  const a = (p.applying || []).map(l => l.trim()).filter(Boolean);
+  const dl = (p.dl || []).map(l => l.match(/^(\d+) (.+)$/)).filter(Boolean).map(m => ({ size: Number(m[1]), name: m[2].split("/").pop() }));
+  const lines = (p.log || []).filter(l => l.trim()).map(l => {
     const m = l.match(/^(\d+(?:\.\d+)?)\s+(.*)$/);
     return m ? { t: parseFloat(m[1]), msg: m[2] } : { t: null, msg: l };
   });
-  return { uptime, now, mtime, lines, thisBoot: mtime > 0 && now > 0 && mtime >= now - uptime - 5 };
+  return { uptime, now, mtime, bootId: (c[3] || "").trim(), dl, lines,
+    // true or false; null when tweaks.sh didn't answer 1 or 0
+    applying: a.length === 1 && a[0] === "1" ? true : a.length === 1 && a[0] === "0" ? false : null,
+    thisBoot: mtime > 0 && now > 0 && mtime >= now - uptime - 5 };
+}
+async function readLog(timeoutMs) {
+  const r = await exec(partsCmd(["applying", "clock", "dl", "log"]), timeoutMs || 10000);
+  if (r.errno !== 0) throw new ExecError("Couldn't read the progress log", r);
+  return logFrom(partsOf(r.stdout, "log"));
 }
 
+// Everything the main view shows, in one call: the probe, the lists the hints are built from, and the
+// last apply's log for the banner.
+async function fetchState() {
+  const r = await exec(partsCmd(["probe", "saved", "stays", "have", "applying", "clock", "dl", "log"]), 25000);
+  if (r.errno !== 0) throw new ExecError(r.timeout ? "Reading the phone's state timed out" : "Couldn't read the phone's state", r);
+  const p = partsOf(r.stdout, "log"), out = (p.probe || []).join("\n");
+  const rc = parseInt((p.proberc || [])[0], 10);
+  if (!isNaN(rc) && rc !== 0) throw new ExecError("Couldn't read the phone's state", { errno: rc, stdout: out, stderr: r.stderr });
+  const j = parseProbe(out);
+  if (!j) throw new ExecError("The module's answer couldn't be read", { stderr: "probe printed:\n" + (out.trim() || "(nothing)") + (r.stderr ? "\n" + r.stderr : "") });
+  const sv = ((p.saved || [])[0] || "").trim();
+  const stays = validIds(((p.stays || [])[0] || "").trim().split(/\s+/));
+  return { probe: j,
+    saved: sv === "1" ? true : sv === "0" ? false : !!String(j.picked || "").trim(),
+    stays: stays.length ? stays : STAYS_FALLBACK,
+    have: new Set((p.have || []).map(l => l.trim().split("/").slice(-2)[0]).filter(Boolean)),
+    log: logFrom(p) };
+}
+
+// What the log says about its apply. Every apply ends with "on: ..." (what is in effect), "not on: ..."
+// when a pick isn't, then DONE or FAILED. Other writers can add lines after that, so the end is the
+// last DONE or FAILED anywhere (each apply starts the log afresh).
+function logIds(s) { return s.trim().split(/\s+/).filter(x => /^[a-z0-9]+$/.test(x)); }
 function parseLog(lines) {
-  let ids = [];
-  for (const l of lines) {
-    const m = l.msg.match(/^applying:\s*(.*)$/);
-    if (m) { ids = validIds(m[1].trim().split(/\s+/)); break; }
+  const st = { asked: false, ids: [], on: null, off: [], end: null, reason: "", endT: null, endI: -1,
+    t0: lines.length ? lines[0].t : null, last: lines.length ? lines[lines.length - 1].msg : "" };
+  let endI = -1;
+  lines.forEach((l, i) => {
+    let m;
+    if (!st.asked && (m = l.msg.match(/^applying:\s*(.*)$/))) { st.asked = true; st.ids = validIds(logIds(m[1])); }
+    else if ((m = l.msg.match(/^on:\s*(.*)$/))) st.on = m[1].trim() === "none" ? [] : logIds(m[1]);
+    else if ((m = l.msg.match(/^not on:\s*([^(]*)/))) st.off = logIds(m[1]);
+    if (l.msg === "DONE" || /^FAILED:/.test(l.msg)) endI = i;
+  });
+  if (endI >= 0) {
+    const e = lines[endI];
+    st.endT = e.t; st.endI = endI;
+    if (e.msg === "DONE") st.end = "done";
+    else { st.end = "failed"; st.reason = e.msg.replace(/^FAILED:\s*/, ""); }
   }
-  const last = lines.length ? lines[lines.length - 1].msg : "";
-  if (last === "DONE") return { ids, end: "done", last };
-  if (/^FAILED:/.test(last)) return { ids, end: "failed", reason: last.replace(/^FAILED:\s*/, ""), last };
-  return { ids, end: null, last };
+  return st;
+}
+// Names one result so a dismissed banner stays dismissed: the boot, when the apply ended and how.
+// (localStorage outlives a reboot, and the log's own time changes when a late writer adds a line.)
+function resultKey(lg, st) {
+  const boot = lg.bootId || "boot" + Math.round((lg.now - lg.uptime) / 60);
+  if (st.end) return boot + "|" + st.endT + "|" + (st.end === "done" ? "DONE" : "FAILED: " + st.reason);
+  return boot + "|" + st.t0 + "|unfinished";
 }
 
 /* ---------------- state ---------------- */
-const S = { probe: null, sel: new Set(), busy: false, pollTimer: null };
+// saved: a pick list has been saved (it may be empty). stays: tweaks an apply can't turn off.
+// have: downloads already on the phone.
+const S = { probe: null, sel: new Set(), busy: false, pollTimer: null, saved: false, stays: STAYS_FALLBACK, have: new Set(), progressIds: [] };
 
 /* ---------------- error cards ---------------- */
 function errorCard(title, detail, actions) {
@@ -591,6 +721,28 @@ function showError(title, r) {
   box.prepend(errorCard(title, detailOf(r)));
   box.scrollIntoView({ block: "nearest" });
 }
+// not an error: something is taking longer than the page waits for
+function showNote(title, text) {
+  const box = $("errors");
+  const card = h("div", { class: "notice warn", role: "status" },
+    h("div", { class: "notice-head" }, h("h3", { text: title }),
+      h("button", { class: "x", type: "button", "aria-label": "Dismiss", onclick: () => card.remove(), text: "×" })),
+    h("p", { text }));
+  box.prepend(card);
+  box.scrollIntoView({ block: "nearest" });
+}
+// the last apply's log, read when it's opened
+function lastLogDetails() {
+  const pre = h("pre", { text: "Loading…" });
+  const d = h("details", {}, h("summary", { text: "Show the last apply's log" }), h("div", { class: "inner" }, pre));
+  d.addEventListener("toggle", async () => {
+    if (!d.open) return;
+    pre.textContent = "Loading…";
+    const r = await exec("cat " + LOG + " 2>/dev/null; true", 10000);
+    pre.textContent = r.errno !== 0 ? "Couldn't read the log:\n" + detailOf(r) : (r.stdout.trim() || "The log is empty.");
+  });
+  return d;
+}
 function showFatal(e) {
   $("loading").hidden = true; $("main").hidden = true; $("progress").hidden = true;
   const box = $("fatal"); box.textContent = "";
@@ -600,16 +752,32 @@ function showFatal(e) {
     return;
   }
   const c = errorCard(e.title || "Something went wrong", detailOf(e.r) || String(e.message || e), "fatal");
-  c.append(h("div", { class: "actions" }, h("button", { class: "btn", type: "button", text: "Try again", onclick: () => { box.textContent = ""; init(); } })));
+  // the page can't show its tweaks, but a report and the last log still say what went wrong
+  c.append(h("div", { class: "actions" },
+    h("button", { class: "btn", type: "button", text: "Try again", onclick: () => { box.textContent = ""; init(); } }),
+    h("button", { class: "btn", type: "button", text: "Make a bug report", onclick: onReport })),
+    lastLogDetails());
   box.append(c);
 }
 
-/* ---------------- confirm dialog ---------------- */
+/* ---------------- dialogs ---------------- */
+// While a dialog is open, the page behind it is out of reach of the keyboard and of screen readers.
+let modals = 0;
+function modal(open) {
+  modals = Math.max(0, modals + (open ? 1 : -1));
+  const w = document.querySelector(".wrap");
+  if (modals) { w.setAttribute("inert", ""); w.setAttribute("aria-hidden", "true"); }
+  else { w.removeAttribute("inert"); w.removeAttribute("aria-hidden"); }
+}
 function confirmDialog({ title, body, ok, danger }) {
   return new Promise(resolve => {
     const root = $("dialog-root");
     const prevFocus = document.activeElement;
-    const close = v => { root.textContent = ""; document.removeEventListener("keydown", onKey); if (prevFocus && prevFocus.focus) prevFocus.focus(); resolve(v); };
+    const close = v => {
+      root.textContent = ""; document.removeEventListener("keydown", onKey); modal(false);
+      if (prevFocus && prevFocus.focus) prevFocus.focus();
+      resolve(v);
+    };
     const onKey = e => { if (e.key === "Escape") close(false); };
     const okBtn = h("button", { class: "btn " + (danger ? "danger-fill" : "primary"), type: "button", text: ok || "OK", onclick: () => close(true) });
     const dlg = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "dlg-t" },
@@ -617,23 +785,28 @@ function confirmDialog({ title, body, ok, danger }) {
       h("div", { class: "actions" }, h("button", { class: "btn ghost", type: "button", text: "Cancel", onclick: () => close(false) }), okBtn));
     const scrim = h("div", { class: "scrim", onclick: e => { if (e.target === scrim) close(false); } }, dlg);
     root.append(scrim);
+    modal(true);
     document.addEventListener("keydown", onKey);
     okBtn.focus();
   });
 }
-
-/* ---------------- busy dialog ---------------- */
 // A modal with a spinner and a running seconds count, so a long command doesn't look like a frozen page.
+// Returns the function that closes it; its .note(text) changes the line under the title.
 function busyDialog(title, note) {
-  const root = $("dialog-root"), t0 = Date.now();
-  const secs = h("span", { class: "small", text: "0 s" });
-  const dlg = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "busy-t", "aria-busy": "true" },
+  const root = $("dialog-root"), t0 = Date.now(), prevFocus = document.activeElement;
+  const secs = h("span", { class: "small", "aria-hidden": "true", text: "0 s" });
+  const noteEl = h("p", { class: "small", text: note || "", hidden: !note });
+  const dlg = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "busy-t", "aria-busy": "true", tabindex: "-1" },
     h("div", { class: "status-line", style: "padding:0 0 10px" }, h("div", { class: "spinner", "aria-hidden": "true" }), h("span", { id: "busy-t", text: title })),
-    note ? h("p", { class: "small", text: note }) : null, secs);
+    noteEl, secs);
   const scrim = h("div", { class: "scrim" }, dlg);
   root.append(scrim);
+  modal(true);
+  dlg.focus();
   const timer = setInterval(() => { secs.textContent = Math.round((Date.now() - t0) / 1000) + " s"; }, 1000);
-  return () => { clearInterval(timer); scrim.remove(); };
+  const close = () => { clearInterval(timer); scrim.remove(); modal(false); if (prevFocus && prevFocus.focus) prevFocus.focus(); };
+  close.note = text => { if (noteEl.textContent !== text) noteEl.textContent = text; noteEl.hidden = !text; };
+  return close;
 }
 
 /* ---------------- header ---------------- */
@@ -647,10 +820,15 @@ function renderHeader(p) {
 /* ---------------- main view ---------------- */
 function tweakInfo(id) { return (S.probe && S.probe.tweaks || []).find(t => t.id === id) || { id, available: false, why: "not reported by the module", active: false }; }
 function available(id) { return !!tweakInfo(id).available; }
+// "Active" everywhere on the page is the module's own answer (is_on in tweaks.sh), nothing derived here
+function isActive(id) { return !!tweakInfo(id).active; }
+function savedPicks(p) { return validIds(String((p && p.picked) || "").trim().split(/\s+/).filter(Boolean)); }
 
 function initialSelection(p) {
-  let ids = validIds(String(p.picked || "").trim().split(/\s+/).filter(Boolean));
-  if (!ids.length) ids = IDS.filter(i => autoPick(i) && available(i));
+  let ids = savedPicks(p);
+  // Nothing saved yet: the default picks. A saved list that is empty (an apply with nothing picked)
+  // stays empty.
+  if (!ids.length && !S.saved) ids = IDS.filter(i => autoPick(i) && available(i));
   ids = ids.filter(available);
   const s = new Set(ids);
   // a bundle is all-or-nothing: an old saved pick with any member gets the whole bundle
@@ -671,13 +849,24 @@ function autoPick(id) { return id !== carrierSkip() && !NO_AUTO_PICK.includes(id
 function catIds(cat, onlyAvailable) {
   return TWEAKS.filter(t => t.cat === cat && (!onlyAvailable || (available(t.id) && autoPick(t.id)))).map(t => t.id);
 }
+// the rows a category shows: a bundle is one row
+function catRows(cat) {
+  const rows = [], seen = new Set();
+  for (const t of TWEAKS) {
+    if (t.cat !== cat) continue;
+    const b = BUNDLE_OF[t.id];
+    if (!b) rows.push([t.id]);
+    else if (!seen.has(b.id)) { seen.add(b.id); rows.push(b.ids); }
+  }
+  return rows;
+}
 function updateCats() {
   for (const c of CATS) {
     const cb = $("cat-" + c.id); if (!cb) continue;
-    const all = catIds(c.id, false), n = all.filter(i => S.sel.has(i)).length, picks = catIds(c.id, true);
+    const rows = catRows(c.id), n = rows.filter(r => r.some(i => S.sel.has(i))).length, picks = catIds(c.id, true);
     cb.checked = picks.length > 0 && picks.every(i => S.sel.has(i));
     cb.indeterminate = n > 0 && !cb.checked;
-    $("cat-n-" + c.id).textContent = n + " of " + all.length;
+    $("cat-n-" + c.id).textContent = n + " of " + rows.length;
   }
   updateBundles();
 }
@@ -687,7 +876,7 @@ function updateCats() {
 function bundleAvailable(b) { return b.ids.filter(i => available(i)); }
 function bundleState(b) {
   const ids = bundleAvailable(b), on = ids.filter(i => S.sel.has(i));
-  return { ids, all: ids.length > 0 && on.length === ids.length, some: on.length > 0, anyActive: b.ids.some(i => tweakInfo(i).active) };
+  return { ids, all: ids.length > 0 && on.length === ids.length, some: on.length > 0, anyActive: b.ids.some(isActive) };
 }
 function updateBundles() {
   for (const b of BUNDLES) {
@@ -705,17 +894,41 @@ function onBundle(b, on) {
   }
   updateCats(); updateApply();
 }
+// The text half of a row. The checkbox takes its name from the name alone and its description from the
+// badges, the text and the reason (refs), so a screen reader doesn't read the whole row as the name and
+// then the description a second time.
+function rowText(id, name, desc, o) {
+  const refs = [];
+  const part = (key, cls, text) => { refs.push("tw-" + key + "-" + id); return h(key === "d" || key === "w" ? "div" : "span", { class: cls, id: "tw-" + key + "-" + id, text }); };
+  const tx = h("div", { class: "tx" },
+    h("div", { class: "name" }, h("span", { id: "tw-n-" + id, text: name }),
+      o.active ? part("b", "badge", "Active") : null,
+      o.stays ? part("k", "badge keep", "Stays after a reboot") : null),
+    part("d", "desc", desc),
+    o.why ? part("w", "why", o.why) : null);
+  return { tx, refs: refs.join(" ") };
+}
 function bundleRow(b) {
   const st = bundleState(b);
-  const cb = h("input", { type: "checkbox", id: "tw-" + b.id, disabled: !st.ids.length,
-    onchange: e => onBundle(b, e.target.checked) });
+  // the reason shown is the one its first unavailable tweak gives
+  const out = b.ids.filter(i => !available(i)), first = out.map(tweakInfo).find(i => i.why);
+  const why = !out.length ? ""
+    : !st.ids.length ? "Not available: " + (first ? first.why : "none of its tweaks fit this phone")
+    : "Without " + out.map(i => NAME[i] || i).join(", ") + (first ? ": " + first.why : "");
+  const p = rowText(b.id, b.name, b.desc, { active: st.anyActive, why });
+  const cb = h("input", { type: "checkbox", id: "tw-" + b.id, "aria-labelledby": "tw-n-" + b.id, "aria-describedby": p.refs,
+    disabled: !st.ids.length, onchange: e => onBundle(b, e.target.checked) });
   cb.checked = st.all; cb.indeterminate = st.some && !st.all;
-  return h("label", { class: "tweak" + (st.ids.length ? "" : " off"), for: "tw-" + b.id },
-    cb,
-    h("div", { class: "tx" },
-      h("div", { class: "name" }, h("span", { text: b.name }), st.anyActive ? h("span", { class: "badge", text: "Active" }) : null),
-      h("div", { class: "desc", text: b.desc }),
-      !st.ids.length ? h("div", { class: "why", text: "Not available: this firmware's camera-feature.xml can't be edited" }) : null));
+  return h("label", { class: "tweak" + (st.ids.length ? "" : " off"), for: "tw-" + b.id }, cb, p.tx);
+}
+function tweakRow(t) {
+  const info = tweakInfo(t.id);
+  const p = rowText(t.id, t.name, t.desc, { active: isActive(t.id), stays: !!t.persist && !t.keeps,
+    why: !info.available && info.why ? "Not available: " + info.why : "" });
+  const cb = h("input", { type: "checkbox", id: "tw-" + t.id, "aria-labelledby": "tw-n-" + t.id, "aria-describedby": p.refs,
+    disabled: !info.available, onchange: e => onPick(t.id, e.target.checked) });
+  cb.checked = S.sel.has(t.id);
+  return h("label", { class: "tweak" + (info.available ? "" : " off"), for: "tw-" + t.id }, cb, p.tx);
 }
 function onCat(cat, on) {
   for (const id of on ? catIds(cat, true) : catIds(cat, false)) { if (S.sel.has(id) !== on) onPick(id, on, true); }
@@ -730,24 +943,11 @@ function renderTweaks() {
     box.append(h("label", { class: "cat" + (picks.length ? "" : " off"), for: "cat-" + c.id },
       cb, h("span", { text: c.name }), h("span", { class: "count", id: "cat-n-" + c.id })));
     const bundled = new Set();
-  for (const t of TWEAKS.filter(x => x.cat === c.id)) {
-    const b = BUNDLE_OF[t.id];
-    if (b) {
-      if (!bundled.has(b.id)) { bundled.add(b.id); box.append(bundleRow(b)); }
-      continue;
+    for (const t of TWEAKS.filter(x => x.cat === c.id)) {
+      const b = BUNDLE_OF[t.id];
+      if (!b) box.append(tweakRow(t));
+      else if (!bundled.has(b.id)) { bundled.add(b.id); box.append(bundleRow(b)); }
     }
-    const info = tweakInfo(t.id);
-    const cb = h("input", { type: "checkbox", id: "tw-" + t.id, "aria-describedby": "tw-d-" + t.id,
-      disabled: !info.available, onchange: e => onPick(t.id, e.target.checked) });
-    cb.checked = S.sel.has(t.id);
-    const row = h("label", { class: "tweak" + (info.available ? "" : " off"), for: "tw-" + t.id },
-      cb,
-      h("div", { class: "tx" },
-        h("div", { class: "name" }, h("span", { text: t.name }), info.active ? h("span", { class: "badge", text: "Active" }) : null),
-        h("div", { class: "desc", id: "tw-d-" + t.id, text: t.desc }),
-        !info.available && info.why ? h("div", { class: "why", text: "Not available: " + info.why }) : null));
-    box.append(row);
-  }
   }
   updateCats(); updateApply();
 }
@@ -787,19 +987,43 @@ function selectionCount() {
   }
   return n;
 }
+// Nothing picked can be applied too: it is how the last tweak that outlives a reboot gets un-picked.
 function updateApply() {
   const n = selectionCount(), b = $("apply");
-  b.disabled = n === 0 || S.busy;
-  b.textContent = n ? "Apply " + n + (n === 1 ? " tweak" : " tweaks") : "Pick at least one tweak";
+  b.disabled = S.busy;
+  b.textContent = n ? "Apply " + plural(n, "tweak") : "Apply with nothing picked";
 }
 
 function renderAutostart() {
   const p = S.probe, sw = $("autostart");
   sw.checked = !!p.autostart;
-  const picked = validIds(String(p.picked || "").trim().split(/\s+/).filter(Boolean));
+  const picked = savedPicks(p);
   $("as-desc").textContent = picked.length
     ? "Re-applies your last applied picks (" + namesOf(picked) + ") about a minute after boot."
+    : S.saved ? "Re-applies your last applied picks about a minute after boot. Your last apply had nothing picked."
     : "Re-applies your last applied picks about a minute after boot. Nothing has been applied yet.";
+}
+// What a reboot doesn't undo, from the tweak table (static: it doesn't depend on the phone)
+function renderPersistHint() {
+  const kept = kind => listText(TWEAKS.filter(t => t.persist === kind).map(t => t.keeps || t.name));
+  $("persist-hint").textContent = "A reboot undoes everything except what is listed here. Stays until you un-pick it and apply: "
+    + kept("unpick") + ". Stays until the module is removed: " + kept("remove")
+    + ". With “Apply at every boot” on, the rest comes back about a minute after boot.";
+}
+
+// the helper daemons that should be running for the saved picks but aren't
+function deadHelpers() {
+  const d = S.probe && S.probe.dead;
+  return Array.isArray(d) ? d.map(x => HELPERS[x] || String(x)).filter(Boolean) : [];
+}
+function renderAlerts() {
+  const box = $("alerts"); box.textContent = "";
+  const dead = deadHelpers();
+  if (!dead.length) return;
+  const one = dead.length === 1, names = listText(dead);
+  box.append(h("div", { class: "notice warn", role: "status" },
+    h("h3", { text: one ? "A helper isn't running" : "Some helpers aren't running" }),
+    h("p", { text: names.charAt(0).toUpperCase() + names.slice(1) + " should be running for your applied picks but " + (one ? "isn't" : "aren't") + ". Apply again to start " + (one ? "it." : "them.") })));
 }
 
 function renderStatus() {
@@ -817,15 +1041,22 @@ function renderStatus() {
     }
     ul.append(h("li", {}, h("span", { class: "dot", "aria-hidden": "true" }), h("span", { text: NAME[id] || id })));
   }
+  const dead = deadHelpers();
+  if (dead.length) ul.append(h("li", { class: "small", style: "color:var(--warn)", text: "Not running: " + listText(dead) + ". Apply again to start " + (dead.length === 1 ? "it." : "them.") }));
   if (S.probe.module === false) ul.append(h("li", { class: "muted small", text: "Running from install.sh's copy, not the module." }));
 }
 
+function showLoading() {
+  stopPolling();
+  $("fatal").textContent = "";
+  $("loading").hidden = false; $("main").hidden = true; $("progress").hidden = true;
+}
 function showMain() {
   stopPolling();
   $("loading").hidden = true; $("progress").hidden = true; $("main").hidden = false;
 }
 
-/* ---------------- result banner (survives the WebView being killed) ---------------- */
+/* ---------------- an apply's result (progress view, and the banner that survives the WebView being killed) ---------------- */
 function whereList(ids) {
   const seen = new Set(), seenB = new Set(), items = [];
   const add = w => {
@@ -849,18 +1080,56 @@ function ago(sec) {
   if (sec < 3600) return Math.round(sec / 60) + " min ago";
   return Math.round(sec / 3600) + " h ago";
 }
+// a line that says a tweak, or part of one, didn't go on
+function badLine(msg) { return /^FAILED:/.test(msg) || /: warning:/.test(msg) || /\bskipped\b/.test(msg) || /^not on:/.test(msg); }
+// Why a tweak in "not on:" isn't on: its own "skipped" or "warning" lines, else its last line. The
+// camera-file tweaks share lines that start "camera:".
+function whyOff(id, lines) {
+  const own = [], cam = [];
+  for (const l of lines) {
+    const m = l.msg.match(/^([a-z0-9/]+): (.*)$/);
+    if (!m) continue;
+    if (m[1].split("/").includes(id)) own.push(m[2]);
+    else if (m[1] === "camera") cam.push(m[2]);
+  }
+  const bad = a => a.filter(x => /\bskipped\b|^warning:/.test(x));
+  const said = bad(own).length ? bad(own) : own.length ? own.slice(-1) : TWEAK[id] && TWEAK[id].cat === "camera" ? bad(cam) : [];
+  return said.map(x => x.replace(/^(skipped|warning): /, "")).join("; ");
+}
+// What a finished apply did, from its "on:" and "not on:" lines. Only a log without an "on:" line (an
+// older module's) falls back to what was asked for.
+function resultView(st, lines, asked, banner) {
+  const known = !!st.on;
+  const on = known ? st.on : st.ids.length ? st.ids : asked || [], off = known ? st.off : [];
+  const v = { on, off, cls: "ok", title: "Tweaks applied", tail: "", status: "Done", nodes: [] };
+  if (off.length) {
+    v.cls = "warn";
+    v.title = on.length ? "Applied, except " + plural(off.length, "tweak") : "None of the picked tweaks is on";
+    v.tail = on.length ? ", except " + plural(off.length, "tweak") : ", but no picked tweak is on";
+    v.status = "Done" + v.tail;
+  } else if (known && !on.length) v.title = "Applied with nothing picked";
+  if (on.length) v.nodes.push(h("p", { text: (off.length ? "On: " : banner ? "Applied: " : "") + namesOf(on) + "." }));
+  else if (known && !off.length) v.nodes.push(h("p", { text: "Nothing is picked now. What an apply can't turn off stays on until a reboot." }));
+  const own = st.endI >= 0 ? lines.slice(0, st.endI) : lines;   // the apply's own lines, not what was written after it ended
+  if (off.length) v.nodes.push(h("p", { text: "Not on:" }),
+    h("ul", {}, off.map(id => h("li", {}, h("strong", { text: (NAME[id] || id) + ": " }), whyOff(id, own) || "the log gives no reason"))));
+  const wl = whereList(on);
+  if (wl) v.nodes.push(h("p", { class: "small", text: "Where to find them:" }), wl);
+  return v;
+}
 function maybeBanner(lg) {
   const box = $("banner"); box.textContent = "";
   if (!lg || !lg.thisBoot || !lg.lines.length) return;
   const st = parseLog(lg.lines);
-  const key = lg.mtime + "|" + st.last;
+  const key = resultKey(lg, st);
   if (store(DISMISS_KEY) === key) return;
-  const when = lg.now && lg.mtime ? " " + ago(Math.max(0, lg.now - lg.mtime)) : "";
+  // how long ago it ended, by the log's own clock
+  const since = st.endT != null && lg.uptime ? lg.uptime - st.endT : lg.now && lg.mtime ? lg.now - lg.mtime : null;
+  const when = since == null ? "" : " " + ago(Math.max(0, since));
   let cls, title, body = [];
   if (st.end === "done") {
-    cls = "ok"; title = "Last apply finished" + when;
-    if (st.ids.length) body.push(h("p", { text: "Applied: " + namesOf(st.ids) + "." }));
-    const wl = whereList(st.ids); if (wl) body.push(h("p", { class: "small", text: "Where to find them:" }), wl);
+    const v = resultView(st, lg.lines, [], true);
+    cls = v.cls; title = "Last apply finished" + when + v.tail; body = v.nodes;
   } else if (st.end === "failed") {
     cls = "err"; title = "Last apply failed" + when;
     body.push(h("p", { text: st.reason || "(no reason given)" }));
@@ -877,7 +1146,10 @@ function maybeBanner(lg) {
 }
 
 /* ---------------- progress view ---------------- */
-let pollN = 0, pollFails = 0, startedAt = 0;
+// "start" hands the lock to the apply it launches, and for up to 3 s neither holds it. So the apply
+// counts as gone only after two readings in a row, this far apart, found nobody holding the lock.
+const DEAD_MS = 5000;
+let pollN = 0, pollFails = 0, startedAt = 0, deadN = 0, deadAt = 0, shownLog = [];
 function stopPolling() { if (S.pollTimer) clearTimeout(S.pollTimer); S.pollTimer = null; }
 
 function showProgress(opts) {
@@ -885,31 +1157,62 @@ function showProgress(opts) {
   stopPolling();
   $("banner").textContent = "";
   $("loading").hidden = true; $("main").hidden = true; $("progress").hidden = false;
-  $("p-result").textContent = ""; $("p-back").hidden = true; $("p-log").textContent = "";
+  $("p-result").textContent = ""; $("p-back").hidden = true;
+  $("p-log").textContent = ""; $("p-log").classList.add("live"); shownLog = [];
   setStatus("running", opts.resumed ? "An apply is running…" : "Starting…");
-  $("p-note").textContent = (opts.note ? opts.note + " " : "") + CONFIRM_TEXT;
-  $("p-note-box").hidden = false; $("p-title").textContent = "Applying";
+  setStep(null);
+  // warn: what this apply restarts, when the page started it and so knows its picks
+  const note = [opts.note, opts.warn != null ? opts.warn : CONFIRM_TEXT].filter(Boolean).join(" ");
+  $("p-note").textContent = note; $("p-note-box").hidden = !note;
+  $("p-title").textContent = "Applying";
   S.progressIds = opts.ids || [];
-  pollN = 0; pollFails = 0; startedAt = Date.now();
+  pollN = 0; pollFails = 0; deadN = 0; deadAt = 0; startedAt = Date.now();
   window.scrollTo(0, 0);
   poll();
 }
-function setStatus(kind, text) {
-  const box = $("p-status"); box.textContent = "";
-  if (kind === "running") box.append(h("div", { class: "spinner", "aria-hidden": "true" }));
-  box.append(h("span", { id: "p-status-text", text }));
-  box.style.color = kind === "done" ? "var(--ok)" : kind === "failed" ? "var(--err)" : kind === "stopped" ? "var(--warn)" : "";
+// The text is the live region. The seconds sit outside it and the text is touched only when it changes,
+// so a screen reader isn't told the status again at every poll.
+function setStatus(kind, text, secs) {
+  const tx = $("p-status-text");
+  $("p-spin").hidden = kind !== "running";
+  if (tx.textContent !== text) tx.textContent = text;
+  $("p-secs").textContent = secs == null ? "" : "(" + secs + " s)";
+  $("p-status").style.color = kind === "done" ? "var(--ok)" : kind === "failed" ? "var(--err)" : kind === "stopped" || kind === "partial" ? "var(--warn)" : "";
 }
-function renderLog(lines, st) {
-  const ol = $("p-log"); ol.textContent = "";
-  if (!lines.length) { ol.append(h("li", { class: "empty", text: "Waiting for the first log line…" })); return; }
-  lines.forEach((l, i) => {
-    const isLast = i === lines.length - 1;
-    let cls = isLast ? "last" : "";
-    if (/^FAILED:/.test(l.msg) || /: (warning|skipped):/.test(l.msg) || /^not on:/.test(l.msg)) cls += " bad";
-    if (l.msg === "DONE") cls += " good";
-    ol.append(h("li", { class: cls.trim(), text: l.msg === "DONE" ? "Done" : l.msg }));
-  });
+// The step the apply is on (its newest log line) under the status. A download says how much has
+// arrived: the files in the download folder named after the tweak, the one in progress ending .part.
+function setStep(st, lg) {
+  const el = $("p-step");
+  if (!st || !st.last) { el.hidden = true; el.textContent = ""; return; }
+  let text = st.last;
+  const m = st.last.match(/^([a-z0-9]+): downloading /);
+  if (m) {
+    const mine = lg.dl.filter(f => f.name.startsWith(m[1] + "-"));
+    const got = (mine.length ? mine : lg.dl.filter(f => /\.part$/.test(f.name))).reduce((a, f) => a + f.size, 0) / 1e6;
+    const total = TWEAK[m[1]] && TWEAK[m[1]].dl;
+    if (got >= 1) text += " (" + fmtMB(got) + (total ? " of about " + fmtMB(total) : "") + " so far)";
+  }
+  if (el.textContent !== text) el.textContent = text;
+  el.hidden = false;
+}
+// Adds the lines that are new instead of rebuilding the list, and keeps the newest in view while the
+// list is scrolled to (or near) its end.
+function renderLog(lines) {
+  const ol = $("p-log"), msgs = lines.map(l => l.msg);
+  if (!(shownLog.length <= msgs.length && shownLog.every((m, i) => m === msgs[i]))) shownLog = [];   // a new apply started the log afresh
+  if (!shownLog.length) ol.textContent = "";
+  if (!msgs.length) { ol.append(h("li", { class: "empty", text: "Waiting for the first log line…" })); return; }
+  const atEnd = ol.scrollHeight - ol.scrollTop - ol.clientHeight < 48;
+  const was = ol.querySelector("li.last"); if (was) was.classList.remove("last");
+  for (const msg of msgs.slice(shownLog.length)) {
+    const li = h("li", { text: msg === "DONE" ? "Done" : msg });
+    if (badLine(msg)) li.classList.add("bad");
+    if (msg === "DONE") li.classList.add("good");
+    ol.append(li);
+  }
+  if (ol.lastElementChild) ol.lastElementChild.classList.add("last");
+  shownLog = msgs;
+  if (atEnd) ol.scrollTop = ol.scrollHeight;
 }
 async function poll() {
   S.pollTimer = null;
@@ -923,75 +1226,142 @@ async function poll() {
     return;
   }
   const st = parseLog(lg.lines);
-  renderLog(lg.lines, st);
-  const ids = st.ids.length ? st.ids : S.progressIds;
-  if (st.end === "done") { done(ids, lg); return; }
-  if (st.end === "failed") { failed(st.reason, lg); return; }
+  renderLog(lg.lines);
+  if (st.end === "done") { done(st, lg); return; }
+  if (st.end === "failed") { failed(st, lg); return; }
   // elapsed from the log's own clock, so it stays right after the page was killed and reopened
   const t0 = lg.lines.length && lg.lines[0].t != null ? lg.lines[0].t : null;
   const secs = Math.max(0, Math.round(t0 != null && lg.uptime ? lg.uptime - t0 : (Date.now() - startedAt) / 1000));
-  setStatus("running", (st.last ? "Working… " : "Starting… ") + "(" + secs + " s)");
+  setStatus("running", st.last ? "Working…" : "Starting…", secs);
+  setStep(st, lg);
   pollN++;
-  // Every ~12 s make sure the apply is still alive (it may have been killed without logging).
-  if (pollN % 8 === 0) {
-    try {
-      const p = await probe();
-      if (!p.applying) {
-        const again = await readLog(10000);
-        const st2 = parseLog(again.lines);
-        renderLog(again.lines, st2);
-        if (st2.end === "done") { done(st2.ids.length ? st2.ids : ids, again); return; }
-        if (st2.end === "failed") { failed(st2.reason, again); return; }
-        setStatus("stopped", "The apply stopped before it finished");
-        finishView();
-        $("p-result").append(h("div", { class: "notice warn" }, h("h3", { text: "The apply stopped" }),
-          h("p", { text: "It ended without DONE or FAILED. Last step: " + (st2.last || "(nothing logged)") }),
-          h("p", { class: "small", text: "Try again, or reboot to go back to stock." })));
-        return;
-      }
-    } catch (e) { /* the framework may be restarting; keep polling */ }
+  // The apply may have been killed without logging: is anyone still holding the lock? Each log read
+  // asks first. A tweaks.sh that doesn't answer is asked through the probe instead, every ~12 s.
+  let alive = lg.applying;
+  if (alive == null && pollN % 8 === 0) {
+    try { alive = !!(await probe()).applying; } catch (e) { /* the framework may be restarting; keep polling */ }
   }
+  if (alive === false) {
+    if (!deadN++) deadAt = Date.now();
+    if (deadN >= 2 && Date.now() - deadAt >= DEAD_MS && await stopped(st)) return;
+  } else if (alive === true) deadN = 0;
   S.pollTimer = setTimeout(poll, POLL_MS);
+}
+// Nobody holds the lock. Read the log once more (its last lines may have landed since), then say the
+// apply stopped. False when it turns out to be running after all.
+async function stopped(st) {
+  let lg = null;
+  try { lg = await readLog(10000); } catch (e) { /* go by the log already shown */ }
+  if (lg) {
+    st = parseLog(lg.lines);
+    renderLog(lg.lines);
+    if (st.end === "done") { done(st, lg); return true; }
+    if (st.end === "failed") { failed(st, lg); return true; }
+    if (lg.applying) { deadN = 0; return false; }
+  }
+  setStatus("stopped", "The apply stopped before it finished");
+  finishView();
+  $("p-result").append(h("div", { class: "notice warn" }, h("h3", { text: "The apply stopped" }),
+    h("p", { text: "It ended without DONE or FAILED. Last step: " + (st.last || "(nothing logged)") }),
+    h("p", { class: "small", text: "Try again, or reboot to go back to stock." })));
+  return true;
 }
 function finishView(title) {
   $("p-back").hidden = false;
   $("p-note-box").hidden = true;
   $("p-title").textContent = title || "Apply";
+  $("p-log").classList.remove("live");
+  setStep(null);
   store(DISMISS_KEY, "");  // a fresh result: let the banner show again if the page reloads
 }
-function done(ids, lg) {
-  setStatus("done", "Done");
+function done(st, lg) {
+  const v = resultView(st, lg.lines, S.progressIds, false);
+  setStatus(v.off.length ? "partial" : "done", v.status);
   finishView();
-  if (lg) store(DISMISS_KEY, lg.mtime + "|DONE");  // already seen here, no banner on reload
-  const wl = whereList(ids);
-  $("p-result").append(h("div", { class: "notice ok", role: "status" },
-    h("h3", { text: "Tweaks applied" }),
-    ids.length ? h("p", { text: namesOf(ids) + "." }) : null,
-    wl ? h("p", { class: "small", text: "Where to find them:" }) : null, wl));
+  store(DISMISS_KEY, resultKey(lg, st));  // already seen here, no banner on reload
+  $("p-result").append(h("div", { class: "notice " + v.cls, role: "status" }, h("h3", { text: v.title }), v.nodes));
 }
-function failed(reason, lg) {
+function failed(st, lg) {
   setStatus("failed", "Failed");
   finishView();
-  if (lg) store(DISMISS_KEY, lg.mtime + "|FAILED: " + reason);
+  store(DISMISS_KEY, resultKey(lg, st));
   $("p-result").append(h("div", { class: "notice err", role: "alert" },
-    h("h3", { text: "The apply failed" }), h("p", { text: reason || "(no reason given)" }),
+    h("h3", { text: "The apply failed" }), h("p", { text: st.reason || "(no reason given)" }),
     h("p", { class: "small", text: "Anything already applied stays until a reboot." }),
     h("button", { class: "btn", type: "button", text: "Make a bug report", onclick: e => onReport(e) })));
 }
 function showErrorIn(box, e) { box.append(errorCard(e.title || "Error", detailOf(e.r))); }
 
 /* ---------------- actions ---------------- */
+// What an apply of these picks fetches first. A download already unpacked on the phone isn't fetched again.
+function downloadsFor(ids) {
+  const seen = new Set(), list = [];
+  for (const i of ids) {
+    const t = TWEAK[i], k = t.pay || i;
+    if (!t.dl || seen.has(k) || S.have.has(k)) continue;
+    // these two are installed as apps, not kept as files: once on, there is nothing to fetch
+    if ((i === "callscreen" || i === "nowbriefnews") && isActive(i)) continue;
+    seen.add(k); list.push(ids.includes(k) ? TWEAK[k] : t);   // named after the tweak the download belongs to, when it is picked too
+  }
+  return { list, total: list.reduce((a, t) => a + t.dl, 0) };
+}
+// What an apply of these picks restarts. An apply re-applies every pick, so what is already on counts too.
+function planWarnings(ids) {
+  const all = new Set(ids.concat(IDS.filter(isActive))), w = [];
+  const restart = [...all].some(i => !NO_FRAMEWORK_RESTART.includes(i));
+  if (ids.includes("airdrop")) w.push("Wi-Fi and the hotspot drop for ~30 s (AirDrop/Wi-Fi 7).");
+  if (restart) w.push((ids.length ? "The screen goes black for ~30 s while Android restarts." : "If turning something off makes Android restart, the screen goes black for ~30 s.")
+    + " This page closes during that; reopen it to see the result.");
+  else if (all.has("chargewatts") || all.has("wifi7icon")) w.push("The status bar and lock screen restart for a few seconds (Charging watts, Wi-Fi 7 status icon); Android itself doesn't.");
+  if (all.has("dual5g")) w.push("Dual SIM 5G restarts the modem (~15 s without signal) when it changes the modem file.");
+  return { restart, text: w.join(" ") || "Android doesn't need to restart for this." };
+}
+// The confirm dialog's text: what this apply changes, what it can't change, what stays, what it downloads.
+function planBody(ids, warn) {
+  const picked = new Set(ids), body = h("div", {});
+  const row = (label, text, note) => { if (text) body.append(h("p", { class: "sel" }, h("strong", { text: label + ": " }), text + (note ? " (" + note + ")" : "") + ".")); };
+  const kept = kind => listText(TWEAKS.filter(t => t.persist === kind && (picked.has(t.id) || (kind === "remove" && isActive(t.id)))).map(t => t.keeps || t.name));
+  if (!ids.length) body.append(h("p", { text: "This saves an empty selection and turns off what an apply can. It isn't “turn everything off”: what is listed as off only after a reboot stays on until then."
+    + (S.probe && S.probe.autostart ? " “Apply at every boot” then has nothing to apply." : "") }));
+  row("Turns on", namesOf(ids.filter(i => !isActive(i))));
+  row("Already on, applied again", namesOf(ids.filter(isActive)));
+  // on now and not picked; Call screening, which an apply never removes, is listed further down
+  const unpicked = IDS.filter(i => isActive(i) && !picked.has(i) && !(TWEAK[i].persist === "remove" && !TWEAK[i].keeps));
+  row("Un-picked", namesOf(unpicked.filter(i => !S.stays.includes(i))), "turned off where an apply can; anything left goes at the next reboot");
+  row("Off only after a reboot", namesOf(unpicked.filter(i => S.stays.includes(i))));
+  row("Stays after a reboot", kept("unpick"), "un-pick and apply to undo");
+  row("Stays until the module is removed", kept("remove"));
+  // saved or ticked picks this phone can't take now: the apply goes without them
+  row("Left out, not available now", namesOf(IDS.filter(i => !available(i) && (S.sel.has(i) || savedPicks(S.probe).includes(i)))));
+  const dl = downloadsFor(ids);
+  if (dl.list.length) row("Downloads first", (dl.list.length > 1 ? "about " + fmtMB(dl.total) + ": " : "") + dl.list.map(t => t.name + " (" + fmtMB(t.dl) + ")").join(", ") + (dl.total >= 500 ? "; Wi-Fi recommended" : ""));
+  body.append(h("p", { text: warn.text }));
+  return body;
+}
+// "start" gave no answer. That isn't proof the apply didn't start: is it running, or did it already
+// run (a log from the last minutes that asks for these same picks)?
+async function applyStarted(ids) {
+  try {
+    const lg = await readLog(10000);
+    if (lg.applying) return true;
+    const st = parseLog(lg.lines);
+    return lg.thisBoot && st.asked && st.ids.join(" ") === ids.join(" ") && st.t0 != null && lg.uptime - st.t0 < 120;
+  } catch (e) { return false; }
+}
 async function onApply() {
-  const ids = selectedIds();
-  if (!ids.length || S.busy) return;
-  const body = h("div", {}, h("p", { class: "sel", text: "Applying: " + namesOf(ids) + "." }), h("p", { text: CONFIRM_TEXT }));
-  if (!(await confirmDialog({ title: "Apply tweaks?", body, ok: "Apply" }))) return;
+  if (S.busy) return;
+  const ids = selectedIds().filter(available), warn = planWarnings(ids);
+  if (!(await confirmDialog({ title: ids.length ? "Apply tweaks?" : "Apply with nothing picked?", body: planBody(ids, warn), ok: "Apply" }))) return;
   S.busy = true; updateApply();
   const r = await exec(TW + ' start "' + ids.join(" ") + '"', 20000);
   S.busy = false; updateApply();
   if (r.errno === 3) { toast("An apply is already running"); showProgress({ resumed: true, note: "An apply was already running, so this shows its progress." }); return; }
-  if (r.errno !== 0) { showError(r.timeout ? "Starting the apply timed out" : "Couldn't start the apply", r); return; }
-  showProgress({ ids });
+  if (r.errno !== 0) {
+    if ((r.timeout || r.errno === -3) && await applyStarted(ids)) { showProgress({ ids, warn: warn.text, resumed: true }); return; }
+    showError(r.timeout ? "Starting the apply timed out" : "Couldn't start the apply", r);
+    return;
+  }
+  showProgress({ ids, warn: warn.text });
 }
 
 async function onAutostart(e) {
@@ -1006,13 +1376,21 @@ async function onAutostart(e) {
   toast(out || (on ? "autostart on" : "autostart off"));
 }
 
-async function refresh(btn, resume = true) {
+function keepState(s) {
+  S.probe = s.probe; S.saved = s.saved; S.stays = s.stays; S.have = s.have;
+  renderHeader(s.probe);
+}
+function renderMain() { renderTweaks(); renderAutostart(); renderStatus(); renderAlerts(); }
+// an apply is running: the lock says so, or the probe does when tweaks.sh didn't answer about the lock
+function applyingNow(s) { return s.log.applying != null ? s.log.applying : !!s.probe.applying; }
+
+async function refresh(btn) {
   if (btn) { btn.disabled = true; btn.textContent = "Refreshing…"; }
   try {
-    const p = await probe();
-    S.probe = p; renderHeader(p);
-    if (resume && p.applying) { showProgress({ resumed: true }); return; }
-    renderTweaks(); renderAutostart(); renderStatus();
+    const s = await fetchState();
+    keepState(s);
+    if (applyingNow(s)) { showProgress({ resumed: true }); return; }
+    renderMain();
   } catch (e) { showError(e.title, e.r); }
   finally { if (btn) { btn.disabled = false; btn.textContent = "Refresh status"; } }
 }
@@ -1037,7 +1415,47 @@ async function onUnflag(e) {
   toast(r.stdout.trim().split("\n").pop() || "Done");
 }
 
+/* A long command runs detached, as "start" does for an apply, and the page asks for its result once a
+   second. The page is then never inside one long ksu.exec call: if the manager runs a command inside
+   the bridge call, nothing here (the busy dialog's count, a timeout) could move until that call ended.
+   The command's output and exit code land in JOB_DIR. It moves to the root cgroup first, so Android
+   doesn't freeze it with the manager app when the user leaves the page (the AirDrop test asks them to). */
+async function runJob(name, cmd, o) {
+  const base = JOB_DIR + "/" + name;
+  const inner = "echo $$ > " + base + ".pid; echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null; "
+    + cmd + " > " + base + ".out 2> " + base + ".err; echo $? > " + base + ".rc";
+  const r = await exec("mkdir -p " + JOB_DIR + " && rm -f " + base + ".pid " + base + ".rc " + base + ".out " + base + ".err && "
+    + "{ s=$(command -v setsid); $s sh -c '" + inner + "' </dev/null >/dev/null 2>&1 & echo @@started; }", 15000);
+  if (r.errno !== 0 || !/@@started/.test(r.stdout)) return { state: "failed", r };
+  const ask = "echo @@job; if [ -f " + base + ".rc ]; then cat " + base + ".rc; echo @@out; cat " + base + ".out 2>/dev/null; echo; echo @@err; cat " + base + ".err 2>/dev/null; "
+    + "elif kill -0 \"$(cat " + base + ".pid 2>/dev/null)\" 2>/dev/null; then echo running; else echo gone; fi; true";
+  const t0 = Date.now();
+  let gone = 0, fails = 0;
+  for (;;) {
+    await sleep(1000);
+    const a = await exec(ask, 10000);
+    const p = a.errno === 0 ? partsOf(a.stdout, "err") : null;
+    const v = p && p.job ? (p.job[0] || "").trim() : "";
+    if (/^\d+$/.test(v)) return { state: "done", rc: Number(v), out: (p.out || []).join("\n").trim(), err: (p.err || []).join("\n").trim() };
+    if (!p) { if (++fails >= 20) return { state: "failed", r: a }; } else fails = 0;
+    // its shell is gone and left no exit code (three looks in a row: the first can come before it has started)
+    if (v === "gone") { if (++gone >= 3) return { state: "gone" }; } else gone = 0;
+    if (Date.now() - t0 > o.maxMs) return { state: "running" };
+    if (o.tick) o.tick(Date.now() - t0);
+  }
+}
+// Says what went wrong with a job, if anything did. False when it ended with exit code 0.
+function jobTrouble(j, title, slowTitle, slowText) {
+  if (j.state === "done" && j.rc === 0) return false;
+  if (j.state === "running") showNote(slowTitle, slowText);
+  else if (j.state === "gone") showError(title, { stderr: "It stopped before it finished and left no result." });
+  else if (j.state === "failed") showError(title, j.r);
+  else showError(title, { errno: j.rc, stdout: j.out, stderr: j.err });
+  return true;
+}
+
 const ISSUES_URL = "https://github.com/dtechterminal/s23-ultra-tweaks/issues";
+const ISSUE_CHARS = 60000;   // GitHub takes at most 65,536 characters in an issue
 function copyText(text) {
   try { if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => true, () => copyFallback(text)); } catch (e) { /* fall through */ }
   return Promise.resolve(copyFallback(text));
@@ -1050,18 +1468,30 @@ function copyFallback(text) {
 }
 async function onReport(e) {
   const b = e.target, label = b.textContent; b.disabled = true; b.textContent = "Collecting…";
-  const done = busyDialog("Making the bug report…", "It checks every tweak against this phone and reads the recent system logs. This usually takes under a minute.");
-  const r = await exec(TW + " report", 90000);
-  const path = (r.stdout || "").trim().split("\n").pop();
-  const r2 = r.errno === 0 && path ? await exec("cat '" + path + "'", 15000) : r;
-  done(); b.disabled = false; b.textContent = label;
-  if (r.errno !== 0 || r2.errno !== 0) { showError("Couldn't make the bug report", r.errno !== 0 ? r : r2); return; }
+  const busy = busyDialog("Making the bug report…", "It checks every tweak against this phone and reads the recent system logs. This usually takes under a minute.");
+  const j = await runJob("report", TW + " report", { maxMs: 300000,
+    tick: ms => { if (ms > 90000) busy.note("Still working. A slow phone or a long log can take a few minutes; the file is saved in Download either way."); } });
+  // On success the last line it prints is the report's path. The page shows and copies only the part
+  // before the recorded log, which is most of the file and too long for an issue.
+  let path = "", r2 = null;
+  if (j.state === "done" && j.rc === 0) {
+    path = j.out.split("\n").pop().trim();
+    if (!/^\/[\w.\/-]+$/.test(path)) { path = ""; j.rc = 1; j.err = [j.err, "report gave no file path"].filter(Boolean).join("\n"); }
+  }
+  if (path) r2 = await exec("sed -n -e '/^===== recorded log/q' -e p '" + path + "' | head -c " + ISSUE_CHARS, 15000);
+  busy(); b.disabled = false; b.textContent = label;
+  if (jobTrouble(j, "Couldn't make the bug report", "The bug report is still being made",
+    "It's taking longer than usual. When it's done the file is in Download, named s23-ultra-tweaks-report- and the time; attach that file.")) return;
+  const file = path.replace("/sdcard/", "");
+  if (r2.errno !== 0) { showError("The bug report is saved as " + file + ", but couldn't be shown here", r2); return; }
+  const text = r2.stdout.replace(/\s+$/, "").slice(0, ISSUE_CHARS);
   const body = h("div", {},
-    h("p", { text: "Saved as " + path.replace("/sdcard/", "") + ". It lists your phone model and firmware, which tweaks are on and why others aren't offered, the camera and feature settings the tweaks change, the last apply log, recent crash summaries, and the AirDrop, Wi-Fi and crash lines from the last hour or more of the phone's log. Serial number, email and MAC addresses, long numbers and quoted names are left out." }),
-    h("p", { class: "small", text: "Attach the file, or paste the copied text, in a new issue at " + ISSUES_URL + " or wherever you're reporting, with what you expected and what happened." }),
-    h("pre", { text: r2.stdout }));
+    h("p", { text: "Saved as " + file + ". It lists your phone model and firmware, which tweaks are on and why others aren't offered, the camera and feature settings the tweaks change, the last apply log, recent crash summaries, and the AirDrop, Wi-Fi and crash lines from the last hour or more of the phone's log. Serial number, email and MAC addresses, long numbers and quoted names are left out." }),
+    h("p", { class: "small", text: "Attach the file in a new issue at " + ISSUES_URL + " or wherever you're reporting, with what you expected and what happened. Copy text takes what is shown below: the report without its recorded log, short enough to paste into a GitHub issue. The recorded log is only in the file." }),
+    h("pre", { text }));
   if (!(await confirmDialog({ title: "Bug report ready", body, ok: "Copy text" }))) return;
-  toast((await copyText(r2.stdout)) ? "Report copied" : "Couldn't copy; share the file from Download instead");
+  const copy = text + "\n\n(The recorded log isn't in this text. It is in the file " + file.split("/").pop() + ": attach it.)";
+  toast((await copyText(copy)) ? "Report text copied; attach the file too" : "Couldn't copy; share the file from Download instead");
 }
 
 // AirDrop test: records the logs while the user tries one share, then says which stage it reached.
@@ -1076,11 +1506,12 @@ async function onAirdropTest(e) {
     h("p", { class: "small", text: "The log is saved in Download with email addresses, MAC addresses, long numbers and quoted names (device and contact names) masked." }));
   if (!(await confirmDialog({ title: "Record an AirDrop test", body, ok: "Start" }))) return;
   const b = e.target, label = b.textContent; b.disabled = true; b.textContent = "Recording…";
-  const done = busyDialog("Recording: share with the Apple device now", "Gallery > Share > Quick Share > Share with Apple devices. Recording stops after " + AIRDROP_TEST_SECS + " s.");
-  const r = await exec(TW + " airdrop-test " + AIRDROP_TEST_SECS, (AIRDROP_TEST_SECS + 60) * 1000);
-  done(); b.disabled = false; b.textContent = label;
-  if (r.errno !== 0) { showError("Couldn't record the AirDrop test", r); return; }
-  const lines = (r.stdout || "").trim().split("\n").filter(l => !/^recording for /.test(l));
+  const busy = busyDialog("Recording: share with the Apple device now", "Gallery > Share > Quick Share > Share with Apple devices. Recording stops after " + AIRDROP_TEST_SECS + " s.");
+  const j = await runJob("airdrop-test", TW + " airdrop-test " + AIRDROP_TEST_SECS, { maxMs: (AIRDROP_TEST_SECS + 120) * 1000 });
+  busy(); b.disabled = false; b.textContent = label;
+  if (jobTrouble(j, "Couldn't record the AirDrop test", "The AirDrop test is still running",
+    "It's taking longer than usual. When it's done its log is in Download, named s23-ultra-tweaks-airdrop- and the time, and the next bug report has the result.")) return;
+  const lines = j.out.split("\n").filter(l => !/^recording for /.test(l));
   const path = lines.pop() || "";
   const res = h("div", {}, h("pre", { text: lines.join("\n") }),
     h("p", { class: "small", text: "Saved as " + path.replace("/sdcard/", "") + ". Attach it with a bug report (the report includes this result too)." }));
@@ -1097,18 +1528,27 @@ async function onBootLog(e) {
 }
 
 /* ---------------- start ---------------- */
-async function init() {
-  stopPolling();
-  $("loading").hidden = false; $("main").hidden = true; $("progress").hidden = true;
-  if (!hasKsu()) { showFatal(new Error("no ksu")); return; }
-  let p;
-  try { p = await probe(); } catch (e) { showFatal(e); return; }
-  S.probe = p; renderHeader(p);
-  S.sel = initialSelection(p);
-  renderTweaks(); renderAutostart(); renderStatus();
-  if (p.applying) { showProgress({ resumed: true, note: "An apply is running." }); return; }
+// Reads everything and draws the main view once, the banner included, before showing it.
+// resume: go to the progress view instead when an apply is running. banner: show the last result.
+async function loadMain(o) {
+  let s;
+  try { s = await fetchState(); } catch (e) { showFatal(e); return; }
+  keepState(s);
+  if (o.resume && applyingNow(s)) { showProgress({ resumed: true, note: "An apply is running." }); return; }
+  S.sel = initialSelection(s.probe);
+  renderMain();
+  if (o.banner) maybeBanner(s.log); else $("banner").textContent = "";
   showMain();
-  try { maybeBanner(await readLog(10000)); } catch (e) { /* the banner is optional */ }
+}
+async function init() {
+  showLoading();
+  if (!hasKsu()) { showFatal(new Error("no ksu")); return; }
+  // The quick read first: a page reopened in the middle of an apply shows the progress at once,
+  // without waiting for the probe of every tweak.
+  let quick = null;
+  try { quick = await readLog(10000); } catch (e) { /* the full read below says what's wrong */ }
+  if (quick && quick.applying) { showProgress({ resumed: true, note: "An apply is running." }); return; }
+  await loadMain({ resume: true, banner: true });
 }
 
 function wire() {
@@ -1120,20 +1560,27 @@ function wire() {
   $("report").addEventListener("click", onReport);
   $("airdroptest").addEventListener("click", onAirdropTest);
   $("bootlog").addEventListener("toggle", onBootLog);
-  $("p-back").addEventListener("click", async () => {
-    showMain(); $("banner").textContent = "";
-    await refresh(null, false);   // don't bounce back into the progress view while the apply lock clears
-    S.sel = initialSelection(S.probe); renderTweaks();
-  });
+  // Back from a finished apply: the loading row, then the fresh state drawn once. It doesn't go back
+  // into the progress view while the apply's lock clears, and the result was just shown, so no banner.
+  $("p-back").addEventListener("click", () => { showLoading(); loadMain({ resume: false, banner: false }); });
+  renderPersistHint();
 }
 
 /* ======================================================================
    DEV MOCK — only when window.ksu is missing AND the URL has ?mock.
    ?mock            normal apply, ends in DONE (~10 s)
    ?mock=fail       apply ends in FAILED
+   ?mock=partial    apply ends in DONE with a pick "not on" (a failed download, else a skip)
    ?mock=applying   page opens mid-apply
    ?mock=done       a DONE result from this boot is in the log (banner)
+   ?mock=fresh      nothing saved or downloaded yet (the default picks are ticked)
+   ?mock=noprobe    the probe fails (the error card, with its report button and log)
+   ?mock=nostart    "start" launches the apply but never answers (the page finds it running)
    add &w7          to make Wi-Fi 7 available
+   add &dead=hidemnt,loop   helper daemons reported as not running
+   add &late        a line lands in the log after DONE
+   add &job=fail    the bug report and the AirDrop test fail (&job=gone: they vanish)
+   add &oldsh       a tweaks.sh without the "applying" command
    State persists in sessionStorage, so reloading mid-apply resumes.
    ====================================================================== */
 function installMock() {
@@ -1141,21 +1588,32 @@ function installMock() {
   const mode = q.get("mock") || "ok";
   const KEY = "s23t.mock." + location.search;
   const now = () => Date.now();
+  const payKey = id => (TWEAK[id] && TWEAK[id].pay) || id;
   let st = null;
   try { st = JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch (e) { st = null; }
   if (!st) {
-    st = { bootAt: now() - 812000, picked: "airdrop battery", autostart: false, active: {}, run: null, oldLog: null, unflagged: false };
-    if (mode === "applying") st.run = { at: now() - 4000, ids: ["airdrop", "battery"], fail: false };
-    if (mode === "done") st.oldLog = { at: now() - 180000, ids: ["airdrop", "battery", "hotspot6g"] };
+    st = { bootAt: now() - 812000, picked: "airdrop battery", saved: true, autostart: false, active: {}, have: ["airdrop"], run: null, oldLog: null, jobs: {} };
+    if (mode === "fresh") { st.picked = ""; st.saved = false; st.have = []; }
+    if (mode === "applying") st.run = { at: now() - 4000, ids: ["airdrop", "battery"], end: "ok", dl: [] };
+    if (mode === "done") st.oldLog = { at: now() - 180000, ids: ["airdrop", "battery", "hotspot6g"], end: "ok", dl: [] };
     if (mode === "done") ["airdrop", "battery", "hotspot6g"].forEach(i => st.active[i] = true);
   }
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* ignore */ } };
   save();
 
-  function script(ids, fail) {
-    const has = i => ids.includes(i), out = [];
+  // One apply's log lines with the second each appears at, what ends up on, and when it ends.
+  // run.dl: the downloads it has to fetch first. run.end: ok, fail or partial.
+  function script(run) {
+    const ids = run.ids, out = [], off = [];
     let t = 0; const add = (dt, m) => { t += dt; out.push([t, m]); };
     add(0, "applying: " + ids.join(" ") + " ");
+    for (const k of run.dl) {
+      add(0.4, k + ": downloading " + k + "-S918WVLU8GZIF.tar.gz");
+      if (run.end === "partial" && !off.length) { add(1.5, k + ": download failed (no internet?); skipped"); off.push(...ids.filter(i => payKey(i) === k)); }
+      else add(0.6 + Math.min(4, TWEAK[k].dl / 60), k + ": files ready");
+    }
+    if (run.end === "partial" && !off.length && ids.length) { const x = ids[ids.length - 1]; add(0.3, x + ": skipped: the mock says this phone can't take it"); off.push(x); }
+    const has = i => ids.includes(i) && !off.includes(i);
     if (has("airdrop")) {
       add(0.6, "airdrop: swapping in the S24 Wi-Fi driver and firmware (Wi-Fi drops for ~30 s)");
       add(1.6, "Wi-Fi back on");
@@ -1168,9 +1626,8 @@ function installMock() {
     if (has("dual5g")) { add(0.6, "dual5g: original modem file backed up to /data/adb/s23tweaks/dual5g/stock and /sdcard/Download/s23tweaks-modem-backup"); add(0.4, "dual5g: msim_plmns is now 460-* 712-* 404-* 405-* 406-*"); add(0.3, "dual5g: restarting the modem so it reads the new setting (no signal for ~15 s)"); add(14, "dual5g: modem back up"); }
     if (has("india")) { add(0.5, "india: INS carrier config on (sales code stays XAC on disk)"); add(0.4, "india: device reported as SM-S918B / INS, country IN (Samsung Wallet India + 6 GHz hotspot)"); }
     else if (has("callrec")) add(0.5, "callrec: call recording on in XAC's carrier config (Phone app > Settings > Record calls)");
-    if (fail) { add(0.4, "restarting the Android framework (screen goes black for ~30 s)"); add(2.0, "FAILED: something went wrong in the mock (framework did not come back)"); return out; }
+    if (run.end === "fail") { add(0.4, "restarting the Android framework (screen goes black for ~30 s)"); add(2.0, "FAILED: something went wrong in the mock (framework did not come back)"); return { lines: out, on: [], endAt: t }; }
     if (has("display") || has("logvideo")) add(0.4, "feature flags on: " + (has("display") ? "LCD_CONFIG_AOD_FULLSCREEN LCD_CONFIG_AOD_BRIGHTNESS_ANIMATION " : "") + (has("logvideo") ? "CAMERA_CONFIG_LOG_VIDEO GALLERY_SUPPORT_LOG_CORRECT_COLOR" : ""));
-    for (const t of ["airdrop", "camerahdr", "hdr2023", "audioeraser", "colortone", "galaxyai", "settingssearch"]) if (has(t)) { add(0.8, t + ": downloading its files (" + t + "-S918WVLU8GZIF.tar.gz)"); add(0.2, t + ": files ready"); }
     if (has("camerahdr")) add(0.3, "camerahdr: One UI 6 multi-frame HDR and low-light HDR on");
     if (has("hdr2023")) add(0.2, "hdr2023: 2023 ArcSoft hybrid HDR and bracketed HDR on");
     if (has("audioeraser")) add(0.5, "audioeraser: S24 video editor engine, sound-separation libraries and models on");
@@ -1195,46 +1652,102 @@ function installMock() {
     if (has("weather")) add(0.6, "weather: on; pick it in the lock screen editor (Wallpaper and style > Lock screen > Weather)");
     if (has("chargewatts")) add(0.8, "chargewatts: lock screen, Always On Display and charging notification show the charging watts (experimental; if the lock screen, AOD or status bar misbehaves, unpick this)");
     if (has("airdrop")) { add(0.4, "airdrop: mosey_server running"); add(0.4, "airdrop: Play services Nearby flags on (2 of 2 overrides present)"); }
-    add(0.2, "on: " + ids.join(" "));
+    // every apply ends like this: what is in effect, what isn't, DONE
+    const on = ids.filter(i => !off.includes(i));
+    add(0.2, "on:" + (on.length ? " " + on.join(" ") : " none"));
+    if (off.length) add(0.1, "not on: " + off.join(" ") + " (the reason is in the lines above)");
     add(0.4, "DONE");
-    return out;
+    const endAt = t;
+    if (q.has("late")) add(2.5, "airdrop: a line another writer adds after the apply has ended");
+    return { lines: out, on, endAt };
   }
-  // Lines visible now, plus finalize the run when its script has ended.
+  // Finalize the run when its script has reached DONE or FAILED.
   function tick() {
     const r = st.run;
     if (!r) return;
-    const sc = script(r.ids, r.fail), el = (now() - r.at) / 1000;
-    if (el >= sc[sc.length - 1][0]) {
-      if (!r.fail) { st.active = {}; r.ids.forEach(i => st.active[i] = true); if (r.ids.includes("india")) delete st.active.callrec; }
-      st.oldLog = { at: r.at, ids: r.ids, fail: r.fail }; st.run = null; save();
+    const sc = script(r);
+    if ((now() - r.at) / 1000 < sc.endAt) return;
+    if (r.end !== "fail") {
+      // what an apply can't turn off stays on, as on the phone
+      const stayed = Object.keys(st.active).filter(i => STAYS_FALLBACK.includes(i));
+      st.active = {}; sc.on.concat(stayed).forEach(i => st.active[i] = true); if (sc.on.includes("india")) delete st.active.callrec;
+      for (const k of r.dl) if (sc.on.some(i => payKey(i) === k) && !st.have.includes(k)) st.have.push(k);
     }
+    st.oldLog = r; st.run = null; save();
   }
+  // The lines visible now.
   function logText() {
     const src = st.run || st.oldLog; if (!src) return { text: "", mtime: 0 };
-    const sc = script(src.ids, src.fail), el = st.run ? (now() - src.at) / 1000 : Infinity;
+    const sc = script(src).lines, el = (now() - src.at) / 1000;
     const vis = sc.filter(([t]) => t <= el);
     const base = (src.at - st.bootAt) / 1000;
     const lastT = vis.length ? vis[vis.length - 1][0] : 0;
     return { text: vis.map(([t, m]) => (base + t).toFixed(2) + " " + m).join("\n") + (vis.length ? "\n" : ""),
              mtime: Math.floor((src.at + lastT * 1000) / 1000) };
   }
+  // The download in progress, as "stat -c '%s %n'" prints the folder: a .part file that grows.
+  function dlText() {
+    const r = st.run; if (!r) return "";
+    const sc = script(r).lines, el = (now() - r.at) / 1000;
+    const n = sc.filter(([t]) => t <= el).length, last = sc[n - 1], next = sc[n];
+    const m = last && last[1].match(/^([a-z0-9]+): downloading (\S+)/);
+    if (!m || !next) return "";
+    const part = Math.min(1, (el - last[0]) / (next[0] - last[0]));
+    return Math.round(part * TWEAK[m[1]].dl * 1e6) + " " + DL_DIR + "/" + m[2] + ".part\n";
+  }
   function probeJson() {
     const w7 = q.has("w7");
     const tw = (id, why) => ({ id, available: !why, why: why || "", active: !!st.active[id] });
     return JSON.stringify({ version: "v1.8.5", module: true,
       phone: { model: "SM-S918W", firmware: "S918WVLU8GZIF", csc: "XAC", android: "17", kernel: "5.15.197-android13-8-34343818-abS918WVLU8GZIF", gms: 264531035, sim: new URLSearchParams(location.search).get("sim") || "40445" },
-      picked: st.picked, autostart: st.autostart, applying: !!st.run,
+      picked: st.picked, autostart: st.autostart, applying: !!st.run, dead: (q.get("dead") || "").split(",").filter(Boolean),
       tweaks: [tw("airdrop"), tw("battery"), tw("features"), tw("wearretry"), tw("callrec"), tw("india"), tw("hotspot6g"), tw("wifi7", w7 ? "" : "needs firmware S918WVLU8GZIF (this phone runs S918WVLU7GZE1)"), tw("wifi7icon"), tw("display"), tw("logvideo"), tw("vulkan"), tw("camerahdr"), tw("hdr2023"), tw("audioeraser"), tw("colortone"), tw("galaxyai"), tw("highlights"), tw("camextras"), tw("autoframe"), tw("settingssearch"), tw("bargein"), tw("tenbit"), tw("hideksu"), tw("weather"), tw("chargewatts"), tw("wideflash"), tw("prowbtint"), tw("zoomrocker"), tw("videosoftening"), tw("afcontrol"), tw("aelimit"), tw("slowmoaf"), tw("extstorage"), tw("anamorphic"), tw("profps"), tw("uhd60lenses"), tw("callscreen", "needs the Language Core 4.0.01.24 APK (3.1 GB) in /data/adb/s23tweaks/dl/languagecore-4.0.01.24.apk; see the README"), tw("nowbriefnews"), tw("dual5g"), tw("nronly"), tw("natroam"), tw("rambler")] });
   }
+  // A command made of "echo @@name; ..." parts (see PARTS): answer each part by its name.
+  function parts(cmd) {
+    let out = "", err = "", delay = 150;
+    for (const m of cmd.matchAll(/echo @@([a-z]+);/g)) {
+      const name = m[1];
+      out += "@@" + name + "\n";
+      if (name === "probe") { delay = 900; if (mode === "noprobe") err += "mock: the probe failed\n"; else out += probeJson() + "\n"; }
+      else if (name === "proberc") out += (mode === "noprobe" ? 1 : 0) + "\n";
+      else if (name === "saved") out += (st.saved ? 1 : 0) + "\n";
+      else if (name === "stays") out += STAYS_FALLBACK.join(" ") + "\n";
+      else if (name === "have") out += st.have.map(k => STATE_DIR + "/payload/" + k + "/.sha256\n").join("");
+      else if (name === "applying") out += (q.has("oldsh") ? "usage: tweaks.sh start|apply \"<tweaks>\" | probe | status" : st.run ? "1" : "0") + "\n\n";
+      else if (name === "clock") out += ((now() - st.bootAt) / 1000).toFixed(2) + " 3000.00\n" + Math.floor(now() / 1000) + "\n" + (logText().mtime || 0) + "\nmock-boot-" + st.bootAt + "\n";
+      else if (name === "dl") out += dlText();
+      else if (name === "log") out += logText().text;
+    }
+    return [0, out, err, delay];
+  }
+  const REPORT = "/sdcard/Download/s23-ultra-tweaks-report-20261123-120000.txt";
+  const AIRDROP_RESULT = "recording for 90 s: share a photo with Quick Share > Share with Apple devices now\n2026-11-23 12:00, 90 s: Mosey ran; the kernel log has no AirDrop link lines: the log shows how far Mosey got\n  Quick Share screens opened 2, Quick Share lines 40, Mosey app lines 85, mosey_server lines 12 (its idle restarts not counted), Mosey app starts 1, AirDrop link kernel lines 0\n  log: /sdcard/Download/s23-ultra-tweaks-airdrop-20261123-120000.txt\n/sdcard/Download/s23-ultra-tweaks-airdrop-20261123-120000.txt";
   function handle(cmd) {
     tick();
     let m;
+    // a command started in the background (runJob), then asked about once a second
+    if (/\.pid; echo \$\$ > \/sys\/fs\/cgroup/.test(cmd) && (m = cmd.match(/\/webui\/([a-z0-9-]+)\.pid/))) {
+      st.jobs[m[1]] = { at: now() }; save();
+      return [0, "@@started\n", "", 200];
+    }
+    if (/^echo @@job;/.test(cmd) && (m = cmd.match(/\/webui\/([a-z0-9-]+)\.rc/))) {
+      const j = st.jobs[m[1]], rep = m[1] === "report", bad = q.get("job");
+      if (!j || bad === "gone") return [0, "@@job\ngone\n", "", 100];
+      if (now() - j.at < (rep ? 2500 : 4000)) return [0, "@@job\nrunning\n", "", 100];
+      if (bad === "fail") return [0, "@@job\n1\n@@out\n\n@@err\nmock: " + m[1] + " failed\n", "", 150];
+      return [0, "@@job\n0\n@@out\n" + (rep ? REPORT : AIRDROP_RESULT) + "\n\n@@err\n", "", 150];
+    }
+    if (/^echo @@/.test(cmd)) return parts(cmd);
     if (/tweaks\.sh probe$/.test(cmd)) return [0, probeJson() + "\n", "", 900];
+    if (/tweaks\.sh applying$/.test(cmd)) return [0, (st.run ? "1" : "0") + "\n", "", 100];
     if ((m = cmd.match(/tweaks\.sh start "([^"]*)"$/))) {
       if (st.run) return [3, "", "another apply is already running (see " + LOG + ")\n", 300];
-      const ids = m[1].trim().split(/\s+/).filter(Boolean);
-      st.run = { at: now(), ids, fail: mode === "fail" }; st.picked = ids.join(" "); st.oldLog = null; save();
-      return [0, "started; progress in " + LOG + "\n", "", 400];
+      const ids = m[1].trim().split(/\s+/).filter(Boolean), dl = [];   // an empty list is an apply with nothing picked
+      for (const i of ids) { const k = payKey(i); if (TWEAK[i] && TWEAK[i].dl && i !== "nowbriefnews" && !st.have.includes(k) && !dl.includes(k)) dl.push(k); }
+      st.run = { at: now(), ids, end: mode === "fail" ? "fail" : mode === "partial" ? "partial" : "ok", dl };
+      st.picked = ids.join(" "); st.saved = true; st.oldLog = null; save();
+      return [0, "started; progress in " + LOG + "\n", "", mode === "nostart" ? 25000 : 400];
     }
     if ((m = cmd.match(/tweaks\.sh autostart (on|off)$/))) {
       st.autostart = m[1] === "on"; save();
@@ -1243,13 +1756,9 @@ function installMock() {
     if (/tweaks\.sh autostart$/.test(cmd)) return [0, "autostart " + (st.autostart ? "on" : "off") + "\n", "", 200];
     if (/tweaks\.sh unflag$/.test(cmd)) return [0, "Play services flag overrides removed\n", "", 1500];
     if (/tweaks\.sh wifi7page$/.test(cmd)) return [0, "Starting: Intent { cmp=com.android.settings/.Settings$WifiLabsSettingsActivity }\n", "", 300];
-    if (cmd.includes("/proc/uptime") && cmd.includes("tweaks.log")) {
-      const lt = logText(), up = ((now() - st.bootAt) / 1000).toFixed(2);
-      return [0, up + " 3000.00\n" + Math.floor(now() / 1000) + "\n" + (lt.mtime || 0) + "\n---\n" + lt.text, "", 150];
-    }
-    if (/ airdrop-test \d+$/.test(cmd)) return [0, "recording for 90 s: share a photo with Quick Share > Share with Apple devices now\n2026-11-23 12:00, 90 s: Mosey ran; the kernel log has no AirDrop link lines: the log shows how far Mosey got\n  Quick Share screens opened 2, Quick Share lines 40, Mosey app lines 85, mosey_server lines 12 (its idle restarts not counted), Mosey app starts 1, AirDrop link kernel lines 0\n  log: /sdcard/Download/s23-ultra-tweaks-airdrop-20261123-120000.txt\n/sdcard/Download/s23-ultra-tweaks-airdrop-20261123-120000.txt\n", "", 3000];
-    if (/ report$/.test(cmd)) return [0, "/sdcard/Download/s23-ultra-tweaks-report-20261123-120000.txt\n", "", 1500];
-    if (cmd.includes("s23-ultra-tweaks-report-")) return [0, "s23-ultra-tweaks report, 2026-11-23 12:00:00 +0530\nmodule " + (st.version || "mock") + "\n\n===== phone =====\nmodel SM-S918W, firmware S918WVLU8GZIF (mock)\n", "", 200];
+    // the report as the page reads it: up to the recorded log
+    if (cmd.includes("===== recorded log") && cmd.includes(REPORT)) return [0, "s23-ultra-tweaks report, 2026-11-23 12:00:00 +0530\nmodule mock\n\n===== phone =====\nmodel SM-S918W, firmware S918WVLU8GZIF (mock)\n\n===== tweaks.log (last apply) =====\n" + logText().text + "\n", "", 200];
+    if (cmd.startsWith("cat " + LOG)) return [0, logText().text, "", 150];
     if (cmd.includes("boot.log")) return [0, st.autostart ? "2026-11-22 08:01:12 applying: " + st.picked + "\n2026-11-22 08:02:05 done\n" : "", "", 200];
     return [127, "", "mock: unknown command: " + cmd + "\n", 100];
   }
