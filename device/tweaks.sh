@@ -2466,16 +2466,20 @@ sysui_restart() { p=$(pidof com.android.systemui) && kill $p; }   # persistent: 
 # sysui_stable <uptime second, taken before the restart>: SystemUI came back and has kept one pid for 10 s.
 # The check runs late in the apply (cw_settle), so a SystemUI that started after the restart and is 10 s old by
 # then passes at once (its start time is field 22 of /proc/<pid>/stat, in 1/100 s since boot). Otherwise it's
-# looked at once a second until the same pid was there 10 times in a row, for up to a minute.
+# looked at once a second until the same pid was there 10 times in a row, for up to a minute. A healthy
+# SystemUI changes pid at most once (the restart), so the third time the pid seen a second earlier is gone or
+# is another one, it's a crash loop and the answer is no right then, not after the full minute.
 sysui_stable() {
-  ss_n=0; ss_p=""; ss_c=0
+  ss_n=0; ss_p=""; ss_c=0; ss_x=0
   while [ $ss_n -lt 60 ]; do
     ss_q=$(pidof com.android.systemui | cut -d' ' -f1)
     if [ -n "$ss_q" ]; then
       ss_s=$(sed 's/.*) //' /proc/$ss_q/stat 2>/dev/null | cut -d' ' -f20); ss_s=${ss_s%??}
       case "$ss_s" in ''|*[!0-9]*) ;; *) [ $ss_s -ge $1 ] && [ $(($(cut -d. -f1 /proc/uptime) - ss_s)) -ge 10 ] && return 0 ;; esac
-      if [ "$ss_q" = "$ss_p" ]; then ss_c=$((ss_c + 1)); [ $ss_c -ge 10 ] && return 0; else ss_c=0; ss_p=$ss_q; fi
-    else ss_c=0; ss_p=""; fi
+      if [ "$ss_q" = "$ss_p" ]; then ss_c=$((ss_c + 1)); [ $ss_c -ge 10 ] && return 0; else ss_c=0; fi
+    else ss_c=0; fi
+    [ -n "$ss_p" ] && [ "$ss_q" != "$ss_p" ] && { ss_x=$((ss_x + 1)); [ $ss_x -ge 3 ] && return 1; }
+    ss_p=$ss_q
     [ $ss_n = 0 ] && log "chargewatts/wifi7icon: checking that SystemUI stays up with the patched copy (about 10 s)"
     sleep 1; ss_n=$((ss_n + 1))
   done
@@ -2484,8 +2488,13 @@ sysui_stable() {
 # A patched SystemUI that doesn't stay up is taken off again (cw_rollback) and its md5 kept here, so the
 # automatic apply at boot doesn't bind it at every boot. An apply from the module page tries it again, and
 # so does a boot apply once an update brings another patched copy (another md5).
+# The md5 goes in before SystemUI restarts into the patched copy too (cw_mark), followed by " ?" (not checked
+# yet), and cw_settle takes it out again once SystemUI stayed up: a crash loop can make Android reboot the
+# phone before the check gets its turn, and the boot apply mustn't bind that copy again then either. An apply
+# cut short for another reason between the restart and the check leaves the same mark.
 CW_BAD=$V/cw.bad
-cw_bad() { [ "${S23T_BOOT:-0}" = 1 ] && [ -s $CW_BAD ] && [ "$(cat $CW_BAD)" = "$(cw_row | cut -d' ' -f3)" ]; }
+cw_bad() { [ "${S23T_BOOT:-0}" = 1 ] && [ -s $CW_BAD ] && [ "$(cut -d' ' -f1 $CW_BAD)" = "$(cw_row | cut -d' ' -f3)" ]; }
+cw_mark() { set -- $(cw_row); [ -n "$3" ] && echo "$3 ?" > $CW_BAD && sync; }
 cw_rollback() {
   set -- $(cw_row); [ -n "$3" ] && echo "$3" > $CW_BAD
   if cw_off; then sysui_restart; cr_w="so the stock one is back"
@@ -3074,10 +3083,12 @@ $CF_PROFPS"
   cw_restart=0; cw_check=0
   if has chargewatts || has wifi7icon; then
     if cw_bad; then
+      cb_w="SystemUI didn't stay up with the patched copy last time"
+      grep -qF ' ?' $CW_BAD && cb_w="the last apply ended before SystemUI was checked with the patched copy"
       for x in chargewatts wifi7icon; do
-        has $x && log "$x: skipped: SystemUI didn't stay up with the patched copy last time; apply from the module page to try it again"
+        has $x && log "$x: skipped: $cb_w; apply from the module page to try it again"
       done
-    else cw_apply && cw_restart=1; fi
+    else cw_apply && { cw_restart=1; cw_mark; }; fi
   elif cw_ours $SYSUI; then cw_off && { log "chargewatts/wifi7icon: not picked; stock SystemUI back"; cw_restart=1; }
   else rm -f $CW_STEPS $CW_FLAG $W7_FLAG; fi   # neither picked and no bind (a reboot took it off): their files in SystemUI's storage go too
   cw_t0=$(cut -d. -f1 /proc/uptime)   # before the restarts below: sysui_stable wants a SystemUI started after this
