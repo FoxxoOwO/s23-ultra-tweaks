@@ -95,12 +95,16 @@ root_ok || die "no root. On the phone: open DFRoot and tap LAUNCH ROOT, then in 
 
 # pre-release builds lived in /data/local/tmp/s23tweaks: carry the picks and the Play services backup over
 sh_ "su -c '[ -d /data/local/tmp/s23tweaks ] && [ ! -e $PHONE_DIR/choices ] && mkdir -p $PHONE_DIR && cp -r /data/local/tmp/s23tweaks/choices /data/local/tmp/s23tweaks/backup $PHONE_DIR/ 2>/dev/null; true'" >/dev/null
-# With the KernelSU module installed (and active), drive its copy instead of installing a second one
+# With the KernelSU module installed (and active), drive its copy instead of installing a second one.
+# The check answers yes or no: no answer is adb failing, and taking that for "no module" would install
+# a second copy (and its own autostart) next to the module.
 TW=$PHONE_DIR/tweaks.sh; use_module=0
-if [ "$(sh_ "su -c '[ -f $MODULE_DIR/tweaks.sh ] && [ ! -e $MODULE_DIR/remove ] && [ ! -e $MODULE_DIR/disable ] && echo yes'")" = yes ]; then
-  TW=$MODULE_DIR/tweaks.sh; use_module=1
-  info "The S23 Ultra Tweaks KernelSU module is installed; using it (no download needed)."
-fi
+case "$(sh_ "su -c '[ -f $MODULE_DIR/tweaks.sh ] && [ ! -e $MODULE_DIR/remove ] && [ ! -e $MODULE_DIR/disable ] && echo yes || echo no'")" in
+  yes) TW=$MODULE_DIR/tweaks.sh; use_module=1
+       info "The S23 Ultra Tweaks KernelSU module is installed; using it (no download needed)." ;;
+  no)  ;;
+  *)   die "the phone stopped answering. Check the cable and run this again." ;;
+esac
 
 # ---- the tweaks ----
 # Grouped in categories. A category letter picks every available tweak in it.
