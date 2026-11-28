@@ -6,6 +6,7 @@ The tweaks come in six categories. The module page lets you pick a whole categor
 Each one works on any S23 Ultra on One UI 9 unless it says otherwise.
 
 **What's new** (details in the [changelog](CHANGELOG.md)):
+- **v1.8.17**: new **Wi-Fi 7 status icon** (`wifi7icon`, pick it by number): a Wi-Fi 7 connection shows Samsung's own Wi-Fi 7 icon in the status bar instead of the Wi-Fi 6 one. AirDrop receives from Apple devices again on Play services 26.45, and keeps Wi-Fi up on 2.4 GHz (PR #62, by giteshraheja; #41, #42).
 - **v1.8.16**: fixes Charging watts showing as "Not available" right after updating from v1.8.14 (#61).
 - **v1.8.15**: AirDrop works again with Play services 26.45 (it keeps Nearby flags in a newer store) and with KernelSU Next (PR #57, by giteshraheja). **Charging watts** now shows on the S918B's Always On Display with the Galaxy Store's AOD 8.9.67.3, and speaks Turkish or Czech when the phone does (#56, #58).
 - **v1.8.14**: **charging watts** now shows in the charging notification too, as *now / max* for the current charging step with where it drops (*27.1 / 27 W (drops at 80%)*), works with the Galaxy Store's Always On Display 8.9.67.3 (S918W), and supports the S918B (S918BXXUAGZIF, #51, #54).
@@ -41,6 +42,7 @@ Each one works on any S23 Ultra on One UI 9 unless it says otherwise.
 - 📲 **1 · AirDrop** with iPhones, iPads and Macs: Quick Share → *Share with Apple devices*. **Tested end to end** · `airdrop`
   - Works on: One UI 9 build **GZIF** on SM-S918W, S918B, S918U1, S918U or S918N (tested on the S918W and S918B)
 - 📶 **2 · Wi-Fi 7 multi-link (MLO)** with Wi-Fi 7 routers. Includes AirDrop · `wifi7`
+- 📶 **42 · Wi-Fi 7 status icon**: on a Wi-Fi 7 (802.11be) connection the status bar shows Samsung's own Wi-Fi 7 icon instead of the Wi-Fi 6 one. The icon and drawables are already in SystemUI; this just lets `WifiRepositoryImpl` reach them. **Experimental**: it shares the patched SystemUI with Charging watts (checked by MD5; so far S918WVLU8GZIF's and S918BXXUAGZIF's), not part of the Connectivity category pick · `wifi7icon`
   - Works on: same as AirDrop
 - 📡 **3 · 6 GHz Mobile Hotspot** (Wi-Fi 6E, 160 MHz): Mobile Hotspot → Band → 6 GHz · `hotspot6g`
 

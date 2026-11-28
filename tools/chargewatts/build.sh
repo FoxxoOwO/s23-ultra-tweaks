@@ -5,8 +5,11 @@
 #   tools/chargewatts/build.sh aod base.apk <outdir>
 # Needs apktool (its bundled smali), a JDK, and the Android SDK (android.jar, d8).
 #   systemui: one call in KeyguardSecIndicationController.addInitialIndication() (hook.py), the lock screen line,
-#             and one in ChargingNotification$show$1.run() (noticehook.py), the charging notification's text
+#             one in ChargingNotification$show$1.run() (noticehook.py), the charging notification's text, and one
+#             in WifiRepositoryImpl.toWifiNetworkModel() (wifihook.py), the Wi-Fi 7 status icon (wifi7icon tweak)
 #   aod:      the AOD's time-to-full line (aodhook.py); AOD runs as a plugin inside SystemUI's process
+# Each hook's helper (S23Watts, S23Wifi7) is self-gated on a flag the module writes per the user's picks, so one
+# patched SystemUI serves both the chargewatts and wifi7icon tweaks and either can be off.
 # plus S23Watts in a new classes<N>.dex. The patched APK keeps every stock byte up to the APK Signing Block
 # (mkapk.py), so the payload is just the tail: the phone rebuilds it as head -c <keep> stock + tail, checks the md5.
 set -euo pipefail
@@ -29,7 +32,11 @@ case $KIND in
     [ -n "$C" ] || { echo 'ChargingNotification$show$1 not found' >&2; exit 1; }
     "$PY" -I "$D/noticehook.py" "$C"; K="$K
 $C"
-    cp "$D/S23Watts.java" "$W/src/" ;;
+    R7=$(grep -rl --include=WifiRepositoryImpl.smali '^\.class .*Lcom/android/systemui/statusbar/pipeline/wifi/data/repository/prod/WifiRepositoryImpl;' "$W/at" | head -n 1)
+    [ -n "$R7" ] || { echo "WifiRepositoryImpl not found" >&2; exit 1; }
+    "$PY" -I "$D/wifihook.py" "$R7"; K="$K
+$R7"
+    cp "$D/S23Watts.java" "$D/S23Wifi7.java" "$W/src/" ;;
   aod)
     K=$("$PY" -I "$D/aodhook.py" "$W/at" | tee /dev/stderr | sed -n 's/^hooked .* returns in //p'); PKG=s23tweaks
     sed 's/^package com\.android\.systemui\.statusbar;/package s23tweaks;/' "$D/S23Watts.java" > "$W/src/S23Watts.java" ;;
@@ -42,8 +49,8 @@ for SD in $(echo "$K" | while IFS= read -r f; do echo "$W/at/$(echo "${f#"$W"/at
   java -Xmx6g -cp "$APKTOOL:$W/asm" Asm "$SD" "$W/classes$N.dex" 29
   DEX="$DEX classes$N.dex=$W/classes$N.dex"
 done
-javac -encoding UTF-8 --release 11 -cp "$AJ" -d "$W/cls" "$W/src/S23Watts.java"
-mkdir -p "$W/helper"; "$D8" --release --min-api 30 --lib "$AJ" --output "$W/helper" "$W/cls/$PKG/S23Watts.class"
+javac -encoding UTF-8 --release 11 -cp "$AJ" -d "$W/cls" "$W/src"/*.java
+mkdir -p "$W/helper"; "$D8" --release --min-api 30 --lib "$AJ" --output "$W/helper" "$W/cls/$PKG"/*.class
 last=$(unzip -Z1 "$APK" 'classes*.dex' | sed 's/classes\([0-9]*\)\.dex/\1/' | sed 's/^$/1/' | sort -n | tail -n 1)
 H=classes$((last + 1)).dex; NAME=$([ $KIND = aod ] && echo AOD || echo SystemUI)
 keep=$("$PY" -I "$D/mkapk.py" "$APK" "$O/$NAME.apk" "$W/tail" $DEX "$H=$W/helper/classes.dex" | sed -n 's/^stock kept up to \([0-9]*\) .*/\1/p')

@@ -362,6 +362,7 @@ const CATS = [
 const TWEAKS = [
   { id: "airdrop", cat: "connect", name: "AirDrop", desc: "Quick Share → Share with Apple devices (S24 Wi-Fi driver + Google's Mosey; 20 MB download)" },
   { id: "wifi7", cat: "connect", name: "Wi-Fi 7 multi-link", desc: "Wi-Fi 7 multi-link (MLO) with Wi-Fi 7 routers; needs AirDrop" },
+  { id: "wifi7icon", cat: "connect", name: "Wi-Fi 7 status icon", desc: "On a Wi-Fi 7 (802.11be) connection the status bar shows Samsung's own Wi-Fi 7 icon instead of the Wi-Fi 6 one. The icon and drawables are already in SystemUI; this just lets it pick them. Experimental: it shares the patched SystemUI with Charging watts (checked by MD5; so far S918WVLU8GZIF's and S918BXXUAGZIF's)." },
   { id: "hotspot6g", cat: "connect", name: "6 GHz hotspot", desc: "6 GHz Mobile Hotspot (Wi-Fi 6E, 160 MHz): Mobile Hotspot → Band → 6 GHz, needs WPA3. Doesn't change the phone's country, so Samsung Wallet keeps working; restarts the framework once" },
   { id: "logvideo", cat: "camera", name: "Log video", desc: "Log recording in Pro video (10-bit HEVC)" },
   { id: "camextras", cat: "camera", name: "Director's view and horizon lock", desc: "Director's view (front and back camera at once) and Super steady's horizontal lock, which levels small tilts (up to about 20°), not a full 360° turn" },
@@ -454,6 +455,7 @@ const WHERE = {
   wearretry: ["Watch battery fix", "Untested: nothing to do. If the watch stops reconnecting after it's been away, unpick this."],
   weather: ["Lock screen weather effect", "Wallpaper and style → Lock screen → Weather → Done. It animates only when the weather has rain, snow, fog or daytime sun; cloudy or clear nights show nothing."],
   chargewatts: ["Charging watts", "Plug in: the lock screen, Always On Display and charging notification show the watts going into the battery / the most this charging step allows, and why: where the step drops, or what holds it back (phone warm, tapering as the battery fills, a 25 W charger). Experimental: if the lock screen, AOD or status bar misbehaves, unpick it and apply."],
+  wifi7icon: ["Wi-Fi 7 status icon", "Connect to a Wi-Fi 7 (802.11be) router: the status bar Wi-Fi icon gets the \"7\" badge instead of showing Wi-Fi 6. It updates when the connection changes. Experimental: if the status bar misbehaves, unpick it and apply."],
 };
 
 const CONFIRM_TEXT = "Wi-Fi and the hotspot drop for ~30 s (AirDrop/Wi-Fi 7), and the screen goes black for ~30 s while Android restarts. This page closes during that; reopen it to see the result.";
@@ -662,7 +664,7 @@ function initialSelection(p) {
 function simIndia() { return /^40[456]/.test(String((S.probe && S.probe.phone && S.probe.phone.sim) || "")); }
 function carrierSkip() { return simIndia() ? "callrec" : "india"; }
 // picked only on their own, never by a category tick or the default selection
-const NO_AUTO_PICK = ["autoframe", "hdr2023", "chargewatts"];
+const NO_AUTO_PICK = ["autoframe", "hdr2023", "chargewatts", "wifi7icon"];
 function autoPick(id) { return id !== carrierSkip() && !NO_AUTO_PICK.includes(id); }
 function catIds(cat, onlyAvailable) {
   return TWEAKS.filter(t => t.cat === cat && (!onlyAvailable || (available(t.id) && autoPick(t.id)))).map(t => t.id);
@@ -1219,7 +1221,7 @@ function installMock() {
     return JSON.stringify({ version: "v1.8.5", module: true,
       phone: { model: "SM-S918W", firmware: "S918WVLU8GZIF", csc: "XAC", android: "17", kernel: "5.15.197-android13-8-34343818-abS918WVLU8GZIF", gms: 264531035, sim: new URLSearchParams(location.search).get("sim") || "40445" },
       picked: st.picked, autostart: st.autostart, applying: !!st.run,
-      tweaks: [tw("airdrop"), tw("battery"), tw("features"), tw("wearretry"), tw("callrec"), tw("india"), tw("hotspot6g"), tw("wifi7", w7 ? "" : "needs firmware S918WVLU8GZIF (this phone runs S918WVLU7GZE1)"), tw("display"), tw("logvideo"), tw("vulkan"), tw("camerahdr"), tw("hdr2023"), tw("audioeraser"), tw("colortone"), tw("galaxyai"), tw("highlights"), tw("camextras"), tw("autoframe"), tw("settingssearch"), tw("bargein"), tw("tenbit"), tw("hideksu"), tw("weather"), tw("chargewatts"), tw("wideflash"), tw("prowbtint"), tw("zoomrocker"), tw("videosoftening"), tw("afcontrol"), tw("aelimit"), tw("slowmoaf"), tw("extstorage"), tw("anamorphic"), tw("profps"), tw("uhd60lenses"), tw("callscreen", "needs the Language Core 4.0.01.24 APK (3.1 GB) in /data/adb/s23tweaks/dl/languagecore-4.0.01.24.apk; see the README"), tw("dual5g"), tw("nronly"), tw("natroam"), tw("rambler")] });
+      tweaks: [tw("airdrop"), tw("battery"), tw("features"), tw("wearretry"), tw("callrec"), tw("india"), tw("hotspot6g"), tw("wifi7", w7 ? "" : "needs firmware S918WVLU8GZIF (this phone runs S918WVLU7GZE1)"), tw("wifi7icon"), tw("display"), tw("logvideo"), tw("vulkan"), tw("camerahdr"), tw("hdr2023"), tw("audioeraser"), tw("colortone"), tw("galaxyai"), tw("highlights"), tw("camextras"), tw("autoframe"), tw("settingssearch"), tw("bargein"), tw("tenbit"), tw("hideksu"), tw("weather"), tw("chargewatts"), tw("wideflash"), tw("prowbtint"), tw("zoomrocker"), tw("videosoftening"), tw("afcontrol"), tw("aelimit"), tw("slowmoaf"), tw("extstorage"), tw("anamorphic"), tw("profps"), tw("uhd60lenses"), tw("callscreen", "needs the Language Core 4.0.01.24 APK (3.1 GB) in /data/adb/s23tweaks/dl/languagecore-4.0.01.24.apk; see the README"), tw("dual5g"), tw("nronly"), tw("natroam"), tw("rambler")] });
   }
   function handle(cmd) {
     tick();

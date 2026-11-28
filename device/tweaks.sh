@@ -25,7 +25,7 @@
 #         camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein
 #         callscreen tenbit hideksu weather wideflash
 #         prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage
-#         anamorphic profps uhd60lenses dual5g nronly natroam rambler wearretry chargewatts  (see README.md; the categories they're grouped in are in install.sh and the WebUI)
+#         anamorphic profps uhd60lenses dual5g nronly natroam rambler wearretry chargewatts wifi7icon  (see README.md; the categories they're grouped in are in install.sh and the WebUI)
 #
 # Nothing here writes to a partition. Every change is a module load, an overlay, a bind mount or a
 # runtime setting, so a reboot always returns the phone to stock. The files themselves stay on storage
@@ -52,7 +52,7 @@ mkdir -p $V; L=$V/tweaks.log; R=$V/run
 [ -f $D/module.prop ] && MODULE=1 || MODULE=0
 APPLY_LOCK=/dev/s23tweaks_apply.lock         # /dev is tmpfs: locks never survive a reboot
 STAYS_TILL_REBOOT="airdrop wifi7 battery india callrec vulkan audioeraser hdr2023 colortone highlights tenbit galaxyai settingssearch hideksu profps"
-TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts"
+TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts wifi7icon"
 GMS_MIN=261125000                            # Play services 26.11, the first with Mosey support
 # Firmware the AirDrop/Wi-Fi 7 kernel modules are checked against (one line each, read by customize.sh).
 # All are One UI 9 build GZIF on GKI kernel 34343818, and their whole Wi-Fi stack (cnss2, mhi, cfg80211,
@@ -115,8 +115,8 @@ galaxyai galaxyai-S918WVLU8GZIF.tar.gz 5619aaee7580b985df300dcfca1fadc56bc774f60
 settingssearch settingssearch-S918WVLU8GZIF.tar.gz bddfa32a08def256b7497730a0e7faecf7b1621655ce0cc85bec423843357042
 callscreen callscreen-S918WVLU8GZIF.tar.partaa 6a8d141557050e738b3a805d741463aae46b9322732bdd3039d836c0d116af9a
 callscreen callscreen-S918WVLU8GZIF.tar.partab 3335ea84794746040513e4297175736d792a19f378187d7b970c4058bc421025
-chargewatts:adcea3e330bb75ab20c8a3602d5a3a65 chargewatts-S918WVLU8GZIF-4.tar.gz 8a7ceb04b7e2076de82edee10d6bd4ac92dbd25a9c9c4358078ec5bc8bf114c4
-chargewatts:fbd2cd7e81ccce52bf1f4720f973ddb7 chargewatts-S918BXXUAGZIF-3.tar.gz 48cdf5c532cb881187a3b8c04340782c1974706e9976f7abcb11b6c3f12c9b4d"
+chargewatts:adcea3e330bb75ab20c8a3602d5a3a65 chargewatts-S918WVLU8GZIF-5.tar.gz bcd2b85ffd68c1069543ecea5e74352fba28f299b5b725314a631d94acaf5349
+chargewatts:fbd2cd7e81ccce52bf1f4720f973ddb7 chargewatts-S918BXXUAGZIF-4.tar.gz 75199362130ba9f262cba9c95ccc3928e0ec59349427ecda4c8c9ca15bf0e881"
 SETTINGS=/system/priv-app/SecSettings/SecSettings.apk
 # colortone: firmware, md5 of its SecSettings.apk, md5 with files/SecSettings-ead-<firmware>.patch applied
 # (tools/eadpatch.py makes the patch and prints both for another firmware's APK)
@@ -1865,7 +1865,9 @@ dl() {   # dl <url> <file>: curl if the phone has it, else KernelSU's busybox wg
 }
 payload_fetch() {
   for k in $(echo "$PAYLOADS" | awk '{print $1}' | uniq); do
-    t=${k%%:*}; has $t || continue
+    t=${k%%:*}
+    if [ $t = chargewatts ]; then has chargewatts || has wifi7icon || continue   # the one patched SystemUI serves both
+    else has $t || continue; fi
     case $k in *:*) case $t in
       hideksu) [ "${k#*:}" = "$(hks_row | cut -d' ' -f1)" ] ;;
       chargewatts) [ "${k#*:}" = "$(cw_row | cut -d' ' -f2)" ] ;;   # rows are "systemui <stock md5> ..."
@@ -2356,10 +2358,10 @@ AOD_PKG=com.samsung.android.app.aodservice
 # active apk); each tail in the payload is named AOD-<patched md5>.tail so several can live side by side.
 # A Store update is the same file on every model, so its tail goes into every model's payload (v1.8.14 left it
 # out of the S918B's, #56).
-CW_ROWS="systemui adcea3e330bb75ab20c8a3602d5a3a65 d5ffd6967577b1ffc82f0b868fc9e0d7 62025728 S918WVLU8GZIF
+CW_ROWS="systemui adcea3e330bb75ab20c8a3602d5a3a65 030c2e854baf05a2ad929da5aed96418 62025728 S918WVLU8GZIF
 aod 8765be536661cd4f6f8c2e29a6006766 90f34f5d1af98bea2e5ed71594f73339 52326400 8.9.65.90
 aod ea75116a19018c6cb95a0701f506522c 5516690875ece0aa5c48c6f70d72f403 40398848 8.9.67.3
-systemui fbd2cd7e81ccce52bf1f4720f973ddb7 beb45e2b83ef4f62378348eb001f3567 95891456 S918BXXUAGZIF
+systemui fbd2cd7e81ccce52bf1f4720f973ddb7 e11054e2fc01140485fd3eaeeb09a775 95891456 S918BXXUAGZIF
 aod cb572b0e9e3fcdfd7416af8a116ff4cb bba34e790b4ced94f36f13871d36baca 52326400 8.9.65.90"
 AOD_SYS=/system/priv-app/AODService_v80/AODService_v80.apk
 aod_apk() { pm path $AOD_PKG 2>/dev/null | sed -n 's/^package://p' | head -n 1; }
@@ -2367,6 +2369,7 @@ cw_rowof() { m=$(md5 "$2"); echo "$CW_ROWS" | awk -v k=$1 -v m="$m" '$1 == k && 
 cw_row() { cw_rowof systemui $SYSUI; }
 cw_patched() { [ -n "$2" ] && bound "$2" && [ "$(md5 "$2")" = "$(cw_rowof $1 "$2" | cut -d' ' -f3)" ]; }
 cw_on() { cw_patched systemui $SYSUI; }
+w7icon_on() { cw_patched systemui $SYSUI && [ -f /data/user_de/0/com.android.systemui/files/s23tweaks_wifi7icon ]; }
 cw_ours() { grep " $1 " /proc/1/mountinfo | grep -q "/payload/chargewatts/"; }   # bound by chargewatts (any version)
 cw_aod_data() { a=$(aod_apk); case "$a" in /data/*) cw_ours "$a" && echo "$a" ;; esac; }   # our bind over a Store update
 cw_aod_on() { a=$(aod_apk); cw_patched aod "$a"; }   # the active AOD apk (built-in or a Store update) is patched
@@ -2408,34 +2411,52 @@ cw_steps() {
   printf '%s\n%s\n' "$soc" "$iout" > $CW_STEPS.new && chown $(stat -c %u:%g $F) $CW_STEPS.new && chmod 644 $CW_STEPS.new &&
     chcon "$(ls -Zd $F | cut -d' ' -f1)" $CW_STEPS.new && mv $CW_STEPS.new $CW_STEPS || rm -f $CW_STEPS.new
 }
-# cw_apply: returns 0 when SystemUI has to restart to load the patched copies
+# chargewatts and wifi7icon share this one patched SystemUI (built from both hooks); each hook is self-gated
+# in S23Wifi7 on a flag the module writes here, so either tweak can be off while the other keeps the bind.
+CW_FLAG=/data/user_de/0/com.android.systemui/files/s23tweaks_chargewatts
+W7_FLAG=/data/user_de/0/com.android.systemui/files/s23tweaks_wifi7icon
+cw_flag() {   # cw_flag <path> 1|0: touch (owner/label like SystemUI's own files) or remove the gate flag
+  if [ "$2" = 1 ]; then
+    [ -f "$1" ] && return 0; F=${1%/*}; [ -d "$F" ] || return 0
+    : > "$1.new" && chown $(stat -c %u:%g "$F") "$1.new" && chmod 644 "$1.new" &&
+      chcon "$(ls -Zd "$F" | cut -d' ' -f1)" "$1.new" && mv "$1.new" "$1" || rm -f "$1.new"
+  else rm -f "$1"; fi
+}
+cw_flags() { cw_flag $CW_FLAG $(has chargewatts && echo 1 || echo 0); cw_flag $W7_FLAG $(has wifi7icon && echo 1 || echo 0); }
+# cw_apply: bind the one patched SystemUI for chargewatts and/or wifi7icon (AOD only for chargewatts), writing
+# each tweak's gate flag. Returns 0 when SystemUI has to restart to load a newly bound patched copy.
 cw_apply() {
-  cw_ours $SYSUI && [ -z "$(cw_row)" ] && umount -l $SYSUI   # an older chargewatts copy: back to stock, which has a row
-  [ -n "$(cw_row)" ] || { log "chargewatts: this phone's SystemUI (md5 $(md5 $SYSUI)) isn't one the patch was made for; skipped"; return 1; }
-  cw_steps
+  cw_ours $SYSUI && [ -z "$(cw_row)" ] && umount -l $SYSUI   # an older copy: back to stock, which has a row
+  [ -n "$(cw_row)" ] || { log "chargewatts/wifi7icon: this phone's SystemUI (md5 $(md5 $SYSUI)) isn't one the patch was made for; skipped"; return 1; }
+  cw_flags                      # gate flags first, so a flag-only change takes effect live without a restart
+  has chargewatts && cw_steps
   ch=0; cw_bind systemui $SYSUI; r=$?
   [ $r = 1 ] && return 1; [ $r = 0 ] && ch=1
-  a=$(aod_apk); aod=0   # patch whichever AOD apk is active: the built-in, or a Galaxy Store update in /data/app
-  [ -n "$a" ] && cw_ours "$a" && [ -z "$(cw_rowof aod "$a")" ] && umount -l "$a"   # likewise an older AOD copy
-  if [ -z "$a" ]; then log "chargewatts: no Always On Display app; lock screen only"
-  elif [ -z "$(cw_rowof aod "$a")" ]; then
-    log "chargewatts: this Always On Display (md5 $(md5 "$a"), $(dumpsys package $AOD_PKG | sed -n 's/^ *versionName=//p' | head -n 1)) isn't one the patch was made for ($(echo "$CW_ROWS" | awk '$1 == "aod" {print $NF}' | sort -u | tr '\n' ' ' | sed 's/ $//')); lock screen only"
-  else
-    [ "$a" != $AOD_SYS ] && bound $AOD_SYS && umount -l $AOD_SYS   # drop a stale built-in bind left from before a Store update
-    cw_bind aod "$a"; r=$?; [ $r = 0 ] && ch=1; [ $r != 1 ] && aod=1
+  aod=0
+  if has chargewatts; then
+    a=$(aod_apk)   # patch whichever AOD apk is active: the built-in, or a Galaxy Store update in /data/app
+    [ -n "$a" ] && cw_ours "$a" && [ -z "$(cw_rowof aod "$a")" ] && umount -l "$a"   # an older AOD copy
+    if [ -z "$a" ]; then log "chargewatts: no Always On Display app; lock screen only"
+    elif [ -z "$(cw_rowof aod "$a")" ]; then
+      log "chargewatts: this Always On Display (md5 $(md5 "$a"), $(dumpsys package $AOD_PKG | sed -n 's/^ *versionName=//p' | head -n 1)) isn't one the patch was made for ($(echo "$CW_ROWS" | awk '$1 == "aod" {print $NF}' | sort -u | tr '\n' ' ' | sed 's/ $//')); lock screen only"
+    else
+      [ "$a" != $AOD_SYS ] && bound $AOD_SYS && umount -l $AOD_SYS   # drop a stale built-in bind left from before a Store update
+      cw_bind aod "$a"; r=$?; [ $r = 0 ] && ch=1; [ $r != 1 ] && aod=1
+    fi
   fi
-  [ $ch = 0 ] && [ -f /dev/s23tweaks_cw ] && { log "chargewatts: already on"; return 1; }   # SystemUI restarted after the binds
+  [ $ch = 0 ] && [ -f /dev/s23tweaks_cw ] && { log "chargewatts/wifi7icon: already on (gate flags updated)"; return 1; }   # SystemUI already live; flag writes above took effect
   cmd package compile -m speed-profile -f com.android.systemui >/dev/null 2>&1 ||
-    log "chargewatts: warning: precompiling SystemUI failed; it runs uncompiled until Android does it"
+    log "chargewatts/wifi7icon: warning: precompiling SystemUI failed; it runs uncompiled until Android does it"
   [ $aod = 1 ] && cmd package compile -m speed-profile -f $AOD_PKG >/dev/null 2>&1
-  log "chargewatts: $([ $aod = 1 ] && echo "lock screen, Always On Display and charging notification show" || echo "lock screen and charging notification show") the charging watts (experimental; if the lock screen, AOD or status bar misbehaves, unpick this)"
+  has chargewatts && log "chargewatts: $([ $aod = 1 ] && echo "lock screen, Always On Display and charging notification show" || echo "lock screen and charging notification show") the charging watts (experimental; if the lock screen, AOD or status bar misbehaves, unpick this)"
+  has wifi7icon && log "wifi7icon: a Wi-Fi 7 connection now shows the Wi-Fi 7 status icon (experimental; if the status bar misbehaves, unpick this)"
   return 0
 }
 cw_off() {
   a=$(aod_apk); aodp=0; [ -n "$a" ] && cw_patched aod "$a" && aodp=1
   for t in $SYSUI $AOD_SYS "$a"; do [ -n "$t" ] && bound "$t" && umount -l "$t"; done
   bound $SYSUI && return 1
-  rm -f /dev/s23tweaks_cw $CW_STEPS
+  rm -f /dev/s23tweaks_cw $CW_STEPS $CW_FLAG $W7_FLAG
   cmd package compile -m speed-profile -f com.android.systemui >/dev/null 2>&1   # the stock dex has its own compiled code
   [ $aodp = 1 ] && cmd package compile -m speed-profile -f $AOD_PKG >/dev/null 2>&1
   return 0
@@ -2673,7 +2694,7 @@ why_not() {
     wearretry) [ -x $AIR/sqlite3 ] || echo "needs the AirDrop download (its sqlite3 sets the flag): pick AirDrop, apply, then pick this" ;;
     # an older version's patched SystemUI still mounted (an upgrade before a reboot) hides the stock md5; it was
     # built for this phone's stock SystemUI and rows are only ever added, so it counts; cw_apply swaps it
-    chargewatts) [ -n "$(cw_row)" ] || cw_ours $SYSUI || echo "this phone's SystemUI (md5 $(md5 $SYSUI)) isn't one a patch was made from, checked by MD5 (so far $(echo "$CW_ROWS" | awk '$1 == "systemui" {print $5}' | tr '\n' ',' | sed 's/,$//; s/,/, /g')'s); tools/chargewatts/build.sh can make one" ;;
+    chargewatts|wifi7icon) [ -n "$(cw_row)" ] || cw_ours $SYSUI || echo "this phone's SystemUI (md5 $(md5 $SYSUI)) isn't one a patch was made from, checked by MD5 (so far $(echo "$CW_ROWS" | awk '$1 == "systemui" {print $5}' | tr '\n' ',' | sed 's/,$//; s/,/, /g')'s); tools/chargewatts/build.sh can make one" ;;
     hideksu)
       set -- $(hks_row); m=$(md5 $KSUJAR)
       [ -n "$1" ] && { [ "$m" = $1 ] || bound $KSUJAR; } ||
@@ -2753,6 +2774,7 @@ is_on() {
     highlights) nh_on && bound $FF && grep -q '<SEC_FLOATING_FEATURE_GENAI_CONFIG_LLM_VERSION>0\.[7-9][0-9]' $FF 2>/dev/null ;;
     hideksu) hideksu_on ;;
     chargewatts) cw_on ;;
+    wifi7icon) w7icon_on ;;
     dual5g) [ -f $D5G/applied ] ;;
     nronly) nr_ours ;;
     natroam) natroam_on ;;
@@ -2890,14 +2912,14 @@ $CF_PROFPS"
   fi
   apk_binds
   cw_restart=0
-  if has chargewatts; then cw_apply && cw_restart=1
-  elif cw_ours $SYSUI; then cw_off && { log "chargewatts: not picked; stock lock screen charging line back"; cw_restart=1; }; fi
+  if has chargewatts || has wifi7icon; then cw_apply && cw_restart=1
+  elif cw_ours $SYSUI; then cw_off && { log "chargewatts/wifi7icon: not picked; stock SystemUI back"; cw_restart=1; }; fi
   if [ $restart = 1 ]; then
     cwd=$(cw_aod_data); [ -n "$cwd" ] && umount -l "$cwd"   # no bind over a /data/app apk while the package manager rescans
     restart_framework
     [ -n "$cwd" ] && has chargewatts && cw_bind aod "$(aod_apk)" && sysui_restart
   fi
-  [ $cw_restart = 1 ] && { [ $restart = 1 ] || sysui_restart; has chargewatts && touch /dev/s23tweaks_cw; }
+  [ $cw_restart = 1 ] && { [ $restart = 1 ] || sysui_restart; { has chargewatts || has wifi7icon; } && touch /dev/s23tweaks_cw; }
   if has hideksu; then hidemnt_start                                   # after the restart, so it catches the respawned apps
   elif hidemnt_running; then hidemnt_stop; log "hideksu: app mount-hiding stopped (not picked)"; fi
   has hotspot6g && hotspot6g_post
@@ -3045,6 +3067,7 @@ status)
   echo "colortone: Settings $(bound $SETTINGS && echo patched || echo stock), service $([ -f /system/priv-app/$EAD/$EAD.apk ] && echo on || echo off)"
   echo "galaxyai: $(for p in $GAI_APPS; do n=${p#*/}; printf '%s=%s ' $n "$(same_size /system/$p/$n.apk $PL/galaxyai/$n.apk && echo S24 || echo stock)"; done)C2PA=$(same_size $C2PA $D/files/libC2paDps-shim.so && echo shim || echo stock)"
   echo "chargewatts: $(if cw_on; then echo "lock screen on, AOD $(cw_aod_on && echo on || { [ -n "$(cw_rowof aod "$(aod_apk)")" ] && echo "off (apply again)" || echo "off (this Always On Display version isn't one the patch was made for)"; })"; elif [ -n "$(cw_row)" ]; then echo off; else echo "not available for this SystemUI"; fi)"
+  echo "wifi7icon: $(if w7icon_on; then echo "on (a Wi-Fi 7 connection shows the Wi-Fi 7 icon)"; elif [ -n "$(cw_row)" ] || cw_ours $SYSUI; then echo off; else echo "not available for this SystemUI"; fi)"
   echo "vulkan:   renderer $(getprop debug.hwui.renderer | grep . || echo default)"
   echo "hideksu:  $(hideksu_on && echo "on (KernelSU manager hidden from apps)" || { bound $KSUJAR && echo "bound, waiting for a framework restart" || echo off; }); mounts $(hidemnt_running && { n=$(hidemnt_count); [ "$n" -gt 0 ] 2>/dev/null && echo "hidden from user-installed apps ($n override(s))" || echo "hidden from user-installed apps"; } || { grep -qw hideksu $V/choices 2>/dev/null && echo "visible to apps (the hiding daemon isn't running; apply again to restart it)" || echo "visible to apps"; })"
   echo "wifi7:    wpa_supplicant $(bound $WPAS && echo S24 || echo stock), driver MLO settings $(bound $INI && echo on || echo off)"

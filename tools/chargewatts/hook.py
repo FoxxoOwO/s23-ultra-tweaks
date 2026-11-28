@@ -6,7 +6,7 @@ import re, sys
 p = sys.argv[1]; L = open(p).read().split('\n')
 start = next(i for i, l in enumerate(L) if l.startswith('.method') and ' addInitialIndication()V' in l)
 end = next(i for i in range(start, len(L)) if L[i].startswith('.end method'))
-assert not any('S23Watts' in l for l in L[start:end]), 'already hooked'
+assert not any('S23Wifi7' in l for l in L[start:end]), 'already hooked'
 call = re.compile(r'\s*invoke-virtual \{(\w+), (\w+), (\w+), (\w+), (\w+)\}, Lcom/android/systemui/statusbar/KeyguardSecIndicationController;'
                   r'->addIndicationTimeout\(Lcom/android/systemui/statusbar/IndicationEventType;Ljava/lang/CharSequence;')
 for i in range(start, end):
@@ -20,7 +20,7 @@ for i in range(start, end):
     reg = int(text[1:]) if text[0] == 'v' else None
     inv = 'invoke-static' if reg is not None and reg < 16 else 'invoke-static/range'
     args = '{%s}' % text if inv == 'invoke-static' else '{%s .. %s}' % (text, text)
-    L[i:i] = ['    %s %s, Lcom/android/systemui/statusbar/S23Watts;->add(Ljava/lang/CharSequence;)Ljava/lang/CharSequence;' % (inv, args),
+    L[i:i] = ['    %s %s, Lcom/android/systemui/statusbar/S23Wifi7;->cw(Ljava/lang/CharSequence;)Ljava/lang/CharSequence;' % (inv, args),
               '', '    move-result-object %s' % text, '']
     open(p, 'w').write('\n'.join(L)); print('hooked at line', i + 1, 'text register', text); break
 else:
