@@ -6,7 +6,7 @@ The tweaks come in six categories. The module page lets you pick a whole categor
 Each one works on any S23 Ultra on One UI 9 unless it says otherwise.
 
 **What's new** (details in the [changelog](CHANGELOG.md)):
-- **v1.8.17**: new **Wi-Fi 7 status icon** (`wifi7icon`, pick it by number): a Wi-Fi 7 connection shows Samsung's own Wi-Fi 7 icon in the status bar instead of the Wi-Fi 6 one. AirDrop receives from Apple devices again on Play services 26.45, and keeps Wi-Fi up on 2.4 GHz (PR #62, by giteshraheja; #41, #42).
+- **v1.8.17**: new **Now Brief news** (`nowbriefnews`): Now Brief's News card, by installing Samsung's own Samsung News from the Galaxy Store, which Now Brief needs and the S23 lacks. New **Wi-Fi 7 status icon** (`wifi7icon`, pick it by number): a Wi-Fi 7 connection shows Samsung's own Wi-Fi 7 icon in the status bar instead of the Wi-Fi 6 one. AirDrop receives from Apple devices again on Play services 26.45, and keeps Wi-Fi up on 2.4 GHz (PR #62, by giteshraheja; #41, #42).
 - **v1.8.16**: fixes Charging watts showing as "Not available" right after updating from v1.8.14 (#61).
 - **v1.8.15**: AirDrop works again with Play services 26.45 (it keeps Nearby flags in a newer store) and with KernelSU Next (PR #57, by giteshraheja). **Charging watts** now shows on the S918B's Always On Display with the Galaxy Store's AOD 8.9.67.3, and speaks Turkish or Czech when the phone does (#56, #58).
 - **v1.8.14**: **charging watts** now shows in the charging notification too, as *now / max* for the current charging step with where it drops (*27.1 / 27 W (drops at 80%)*), works with the Galaxy Store's Always On Display 8.9.67.3 (S918W), and supports the S918B (S918BXXUAGZIF, #51, #54).
@@ -102,6 +102,7 @@ All ten camera tweaks added in this fork — frame-rate unlocks (24 fps, the ext
 - 🔎 **26 · Settings search** bar from the S24. Natural-language answers stay off (they need Samsung's Semantic Search Core 4.x) · `settingssearch`
   - Works on: firmware S918WVLU8GZIF (10 MB download)
 - 📞 **27 · Call screening** in the Phone app: screening, greeting, voice messages and the AI summary work. **Stays after a reboot** · `callscreen`
+- 📰 **43 · Now Brief news**: the News card (top stories for your SIM's country) in Now Brief. Installs Samsung News from the Galaxy Store; [why](#now-brief-news). **Stays after a reboot** (unpicking uninstalls it) · `nowbriefnews`
   - Works on: firmware S918WVLU8GZIF (3.1 GB download, about 7 GB free while it installs)
 - 🗣️ **28 · Bixby barge-in**: talk over Bixby while it answers. **Untested** · `bargein`
 - 🎙️ **37 · Gboard Rambler**: the Pixel 10 and 11's Gemini voice typing in Gboard, which turns natural speech into clean text, drops filler words and takes spoken edits. Gboard 18 has all of it; Google's server just keeps it off on other phones. The module sets Gboard's own local flag overrides (`shared_prefs/flag_override.xml`, which Gboard reads before the server's values), using the same flags as [PixelBoard](https://github.com/Akshayykadam/PixelBoard). Then pick it in Gboard settings → Voice typing → Dictation type → Rambler. It needs an internet connection, and Google may limit daily use. Undo: un-pick it; the file goes back as it was · `rambler`
@@ -353,6 +354,30 @@ signed by Samsung) as an ordinary app.
   deletes the download. It needs about 7 GB free while it does this; use Wi-Fi.
 - **It stays after a reboot**, unlike the other tweaks. Remove it with
   `adb shell pm uninstall com.samsung.android.offline.languagemodel`.
+
+<a id="now-brief-news"></a>
+
+## 📰 Now Brief news and Audio Brief
+
+Now Brief fetches its News card only when all of these hold:
+
+- **Samsung News** (`com.samsung.android.app.spage`) is installed and not turned off. The S23 firmware
+  doesn't ship it, so News never appears.
+- The phone is online.
+- The SIM's country is on Samsung's list. The list comes from `news.ureca-lab.com/ai-brief/supported-country`
+  and has 110 countries, India, Canada, the US, the UK and most of Europe among them.
+
+`nowbriefnews` installs Samsung News from the Galaxy Store, the same file the Store would install, with
+the Store as its installer so the Store keeps it updated. It keeps the app only if it has the same
+Samsung signature as Now Brief. Nothing in Now Brief is changed or patched. Tested on an S918W (Indian
+SIM): Now Brief logged `[News] isNewsSupported: true` and showed five top stories.
+
+- **Audio Brief needs no tweak.** It's a Now Brief setting: *Now Brief settings > Show Audio Brief
+  button*, off by default. Now Brief shows that setting only when Galaxy AI supports the phone's
+  language with a voice; on other languages it can't read the brief aloud anyway.
+- **If Now Brief itself is off** (Settings > Apps > Now Brief), the module says so and leaves it off.
+- **It stays after a reboot.** Unpicking `nowbriefnews` uninstalls Samsung News if the module installed it.
+- **Installing it yourself** works too: Galaxy Store > Samsung News.
 
 <a id="hiding-the-modules-mounts"></a>
 

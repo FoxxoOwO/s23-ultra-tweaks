@@ -25,7 +25,7 @@
 #         camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein
 #         callscreen tenbit hideksu weather wideflash
 #         prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage
-#         anamorphic profps uhd60lenses dual5g nronly natroam rambler wearretry chargewatts wifi7icon  (see README.md; the categories they're grouped in are in install.sh and the WebUI)
+#         anamorphic profps uhd60lenses dual5g nronly natroam rambler wearretry chargewatts wifi7icon nowbriefnews  (see README.md; the categories they're grouped in are in install.sh and the WebUI)
 #
 # Nothing here writes to a partition. Every change is a module load, an overlay, a bind mount or a
 # runtime setting, so a reboot always returns the phone to stock. The files themselves stay on storage
@@ -52,7 +52,7 @@ mkdir -p $V; L=$V/tweaks.log; R=$V/run
 [ -f $D/module.prop ] && MODULE=1 || MODULE=0
 APPLY_LOCK=/dev/s23tweaks_apply.lock         # /dev is tmpfs: locks never survive a reboot
 STAYS_TILL_REBOOT="airdrop wifi7 battery india callrec vulkan audioeraser hdr2023 colortone highlights tenbit galaxyai settingssearch hideksu profps"
-TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts wifi7icon"
+TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts wifi7icon nowbriefnews"
 GMS_MIN=261125000                            # Play services 26.11, the first with Mosey support
 # Firmware the AirDrop/Wi-Fi 7 kernel modules are checked against (one line each, read by customize.sh).
 # All are One UI 9 build GZIF on GKI kernel 34343818, and their whole Wi-Fi stack (cnss2, mhi, cfg80211,
@@ -1836,6 +1836,51 @@ weather_apply() {   # after the framework restart, so the package manager is set
   log "weather: on; pick it in the lock screen editor (Wallpaper and style > Lock screen > Weather)"
 }
 
+# nowbriefnews: the News card in Now Brief. Now Brief (SmartSuggestions) fetches News only when Samsung
+# News (com.samsung.android.app.spage) is installed and not turned off, the phone is online, and the SIM's
+# country is on Samsung's list (news.ureca-lab.com supported-country: 110 countries, India and Canada
+# among them). Samsung News isn't preinstalled on the S23, so this installs the real one from the Galaxy
+# Store, as the Store would (installer com.sec.android.app.samsungapps, so the Store keeps it updated), and
+# keeps it only if it carries Now Brief's own Samsung signature. Now Brief itself isn't changed. Audio
+# Brief needs nothing from the module: Now Brief settings > Show Audio Brief button (shown when Galaxy AI
+# speaks the phone's language). Persistent; unpicking uninstalls Samsung News if the module installed it.
+NB_PKG=com.samsung.android.smartsuggestions; SN_PKG=com.samsung.android.app.spage
+pkg_state() { dumpsys package $1 2>/dev/null | grep -m1 -E '^ +User 0: .*enabled=' | grep -oE 'enabled=[0-9]+' | cut -d= -f2; }
+pkg_sig() { dumpsys package $1 2>/dev/null | grep -m1 -oE 'signatures:\[[0-9a-f][0-9a-f, ]*\]' | head -n 1; }   # not "past signatures:[]"
+sn_ver() { dumpsys package $SN_PKG 2>/dev/null | grep -m1 -oE 'versionName=[^ ]+' | cut -d= -f2; }
+sn_ok() { pm path $SN_PKG >/dev/null 2>&1 && case "$(pkg_state $SN_PKG)" in 2|3) false ;; *) true ;; esac; }   # 0/1/4 pass Now Brief's check
+nowbriefnews_apply() {   # after the framework restart, so the package manager is settled
+  if pm path $SN_PKG >/dev/null 2>&1; then
+    case "$(pkg_state $SN_PKG)" in 2|3) pm enable --user 0 $SN_PKG >/dev/null 2>&1 && log "nowbriefnews: Samsung News was turned off; turned it back on" ;; esac
+  else
+    log "nowbriefnews: installing Samsung News from the Galaxy Store"
+    T=/data/local/tmp/s23t-samsungnews; rm -f $T.xml $T.apk   # the installer can't read files under /data/adb
+    # what the Store itself asks with; mnc and extuk are required but any value works
+    dl "https://vas.samsungapps.com/stub/stubDownload.as?appId=$SN_PKG&deviceId=$(getprop ro.product.model)&csc=$(getprop ro.csc.sales_code)&sdkVer=$(getprop ro.build.version.sdk)&mnc=00&extuk=0000000000000000&pd=0" $T.xml ||
+      { rm -f $T.xml; log "nowbriefnews: couldn't reach the Galaxy Store (no internet?); skipped"; return 1; }
+    snx=$(tr -d '\r\n' < $T.xml); rm -f $T.xml
+    snu=$(echo "$snx" | sed -n 's/.*<downloadURI><!\[CDATA\[\([^]]*\)\]\]>.*/\1/p')
+    case "$snu" in https://*) ;; *) log "nowbriefnews: the Galaxy Store has no Samsung News for this phone ($(echo "$snx" | sed -n 's/.*<resultMsg>\([^<]*\)<.*/\1/p')); skipped"; return 1 ;; esac
+    dl "$snu" $T.apk || { rm -f $T.apk; log "nowbriefnews: the Samsung News download failed; skipped"; return 1; }
+    chmod 644 $T.apk && chcon u:object_r:shell_data_file:s0 $T.apk && r=$(pm install -r -i com.sec.android.app.samsungapps $T.apk 2>&1)
+    rm -f $T.apk
+    case "$r" in *Success*) ;; *) log "nowbriefnews: couldn't install Samsung News: $r"; return 1 ;; esac
+    sns=$(pkg_sig $SN_PKG)
+    if [ -z "$sns" ] || [ "$sns" != "$(pkg_sig $NB_PKG)" ]; then
+      pm uninstall $SN_PKG >/dev/null 2>&1; log "nowbriefnews: the download isn't signed like Now Brief (Samsung); uninstalled it"; return 1
+    fi
+    mkdir -p $V/undo; touch $V/undo/samsungnews
+  fi
+  case "$(pkg_state $NB_PKG)" in
+    2|3) log "nowbriefnews: Samsung News $(sn_ver) is installed, but Now Brief itself is turned off (Settings > Apps > Now Brief > Turn on)" ;;
+    *) log "nowbriefnews: on (Samsung News $(sn_ver)); Now Brief shows News when it next refreshes. Audio Brief: Now Brief settings > Show Audio Brief button" ;;
+  esac
+}
+nowbriefnews_off() {
+  pm uninstall $SN_PKG >/dev/null 2>&1 && log "nowbriefnews: not picked; Samsung News uninstalled"
+  rm -f $V/undo/samsungnews
+}
+
 # helpers: apps the picked tweaks need but nobody opens. Samsung's Deep sleeping apps (Settings > Battery >
 # Background usage limits) disables an app it holds (DISABLED_UNTIL_USED) until it's opened, so these stay
 # off: the lock screen Weather button goes, call screening loses its voice, AirDrop doesn't start.
@@ -2721,6 +2766,7 @@ why_not() {
       [ -x $EFST ] || { echo "files/efstool is missing"; return; }
       [ -x /vendor/bin/diag_socket_log ] || { echo "this firmware has no /vendor/bin/diag_socket_log to reach the modem with"; return; }
       [ "$(getprop persist.radio.multisim.config)" = dsds ] || echo "needs a dual-SIM phone in dual standby (DSDS) mode" ;;
+    nowbriefnews) pm path $NB_PKG >/dev/null 2>&1 || echo "this phone has no Now Brief ($NB_PKG)" ;;
     callscreen)
       [ "${lcv:-0}" -ge 400000000 ] 2>/dev/null || [ "$(df -k /data | awk 'NR == 2 {print $4}')" -ge 7340032 ] ||
         echo "needs about 7 GB free on the phone for its 3.1 GB download" ;;
@@ -2764,6 +2810,7 @@ is_on() {
     weather) grep -q "<SEC_FLOATING_FEATURE_$WX_KEY>[^<]*GENWEATHER" $FF 2>/dev/null && pm path $WX_PKG >/dev/null 2>&1 && ! wx_live_off ;;
     settingssearch) bound /system/$SSI/SecSettingsIntelligence.apk ;;
     callscreen) [ "$(lc_installed)" -ge 400000000 ] 2>/dev/null ;;
+    nowbriefnews) sn_ok ;;
     vulkan) [ "$(getprop debug.hwui.renderer)" = skiavk ] ;;
     camerahdr) grep -q 'mfhdr.arcsoft.v4' $FF 2>/dev/null && [ -f /system/lib64/liblow_light_hdr.arcsoft.so ] ;;
     audioeraser) [ -f /system/etc/fastScanner.tflite ] ;;
@@ -2928,6 +2975,8 @@ $CF_PROFPS"
   elif [ -f $WF_UNDO ]; then wideflash_unpref && log "wideflash: not picked; the camera's wide-lens flash setting is back as it was"; fi
   helpers_wake
   has callscreen && callscreen_apply
+  if has nowbriefnews; then nowbriefnews_apply
+  elif [ -f $V/undo/samsungnews ]; then nowbriefnews_off; fi
   if has weather; then weather_apply
   elif wx_stub; then pm uninstall $WX_PKG >/dev/null 2>&1 && log "weather: not picked; AI Core stub uninstalled"; fi
   if has dual5g; then dual5g_apply
@@ -3046,6 +3095,7 @@ status)
   echo "wearretry: $(wr_live && echo "on (OFF retry strategy honoured)" || echo off)"
   echo "weather:  flag $(grep -q "<SEC_FLOATING_FEATURE_$WX_KEY>[^<]*GENWEATHER" $FF && echo on || echo off), AI Core $(wx_stub && echo "stub $(wx_code)" || { wx_real && echo "Samsung $(dumpsys package $WX_PKG 2>/dev/null | grep -m1 -oE 'versionName=[^ ]+' | cut -d= -f2) at $(pm path $WX_PKG 2>/dev/null | head -1 | cut -d: -f2)" || echo none; }), live wallpaper app $(wx_live_off && echo disabled || echo enabled)"
   echo "settingssearch: $(bound /system/$SSI/SecSettingsIntelligence.apk && echo S24 || echo stock)"
+  echo "nowbriefnews: Samsung News $(pm path $SN_PKG >/dev/null 2>&1 && { sn_ver; sn_ok || echo " (turned off)"; } | tr -d '\n' || echo "not installed"), Now Brief $(case "$(pkg_state $NB_PKG)" in 2|3) echo "turned off" ;; '') echo missing ;; *) echo on ;; esac)"
   echo "callscreen: Language Core $(dumpsys package $LC_PKG 2>/dev/null | grep -m1 -oE 'versionName=[^ ]+' | cut -d= -f2)"
   h=$(TWEAKS=" $(migrate_choices "$(cat $V/choices 2>/dev/null)") "; helpers_off | awk '{gsub(/_/, " ", $2); printf "%s%s", (NR > 1 ? ", " : ""), $2}')
   [ -n "$h" ] && echo "helpers:  disabled: $h (Samsung's Deep sleeping apps; apply turns them back on, then take them off Settings > Battery > Background usage limits > Deep sleeping apps)"
@@ -3095,6 +3145,7 @@ cleanup)
       settings delete system $k >/dev/null 2>&1; done
   fi
   wx_stub && pm uninstall $WX_PKG >/dev/null 2>&1 && say "AI Core stub uninstalled"
+  [ -f $V/undo/samsungnews ] && pm uninstall $SN_PKG >/dev/null 2>&1 && say "Samsung News uninstalled"
   if [ -f $V/undo/directors_view ] && [ -f $CAM_PREFS ]; then
     v=$(cat $V/undo/directors_view); am force-stop com.sec.android.app.camera; mkdir -p $R
     if [ "$v" = absent ]; then grep -v 'name="directors_view_mode"' $CAM_PREFS > $R/camprefs.new

@@ -83,6 +83,10 @@ free_kb=$(sh_ "df -k /data | tail -n 1" | awk '{print $4}')
 lc_have=$(sh_ "dumpsys package com.samsung.android.offline.languagemodel 2>/dev/null | grep -m1 -oE 'versionCode=[4-9][0-9]{8}'")
 [ -z "$lc_have" ] && [ "${free_kb:-0}" -lt 7340032 ] && { can_lc=0; why_lc="needs about 7 GB free on the phone for its 3.1 GB download"; }
 
+# Now Brief news installs Samsung News, which Now Brief needs to show News
+can_nb=1; why_nb=""
+sh_ "pm path com.samsung.android.smartsuggestions" | grep -q package: || { can_nb=0; why_nb="this phone has no Now Brief (com.samsung.android.smartsuggestions)"; }
+
 # Tweaks, grouped in categories. A category letter picks every available tweak in it.
 ids=(airdrop wifi7 hotspot6g
      logvideo camextras camerahdr hdr2023 autoframe tenbit wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses
@@ -90,8 +94,8 @@ ids=(airdrop wifi7 hotspot6g
      galaxyai highlights audioeraser settingssearch callscreen bargein
      battery features hideksu wearretry
      callrec india dual5g nronly natroam
-     rambler chargewatts wifi7icon)
-cat=(A A A B B B B B B B B B B B B B B B B B C C C C D D D D D D E E E E F F F F F D C A)
+     rambler chargewatts wifi7icon nowbriefnews)
+cat=(A A A B B B B B B B B B B B B B B B B B C C C C D D D D D D E E E E F F F F F D C A D)
 cats=(A B C D E F)
 catname=("Connectivity" "Camera" "Display and graphics" "Galaxy AI and Samsung apps" "Battery and settings" "Carrier")
 desc=("AirDrop: Quick Share > Share with Apple devices (S24 Wi-Fi driver + Google's Mosey; 20 MB download)"
@@ -135,9 +139,10 @@ desc=("AirDrop: Quick Share > Share with Apple devices (S24 Wi-Fi driver + Googl
       "India: no 'R' roaming icon on national roaming (an Airtel or Jio SIM from another circle counts as home; roaming abroad still shows)"
       "Gboard Rambler: the Pixel 10/11's Gemini voice typing that drops filler words and takes spoken edits (Gboard settings > Voice typing > Dictation type > Rambler)"
       "Charging watts: the lock screen and Always On Display charging lines show the power going into the battery and what holds it back, e.g. 'Super fast charging 2.0: 63% • 10.8 W (phone warm)' (patched SystemUI, checked by MD5; AOD needs the built-in Always On Display 8.9.65.90; 9 MB download; experimental; pick it by number)"
-      "Wi-Fi 7 status icon: a Wi-Fi 7 (802.11be) connection shows Samsung's own Wi-Fi 7 icon in the status bar instead of the Wi-Fi 6 one (the drawables and icon are already in SystemUI; this just lets WifiRepositoryImpl reach them). Same patched SystemUI as Charging watts, checked by MD5; experimental; pick it by number)")
-avail=($can_airdrop $can_airdrop 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 $can_ct 1 1 1 1 1 1 $can_lc 1 1 1 $can_ksu 1 $can_rec $can_csc 1 1 1 1 $can_cw $can_cw)
-why=("$why_airdrop" "$why_airdrop" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "$why_ct" "" "" "" "" "" "" "$why_lc" "" "" "" "$why_ksu" "" "$why_rec" "$why_csc" "" "" "" "" "$why_cw" "$why_cw")
+      "Wi-Fi 7 status icon: a Wi-Fi 7 (802.11be) connection shows Samsung's own Wi-Fi 7 icon in the status bar instead of the Wi-Fi 6 one (the drawables and icon are already in SystemUI; this just lets WifiRepositoryImpl reach them). Same patched SystemUI as Charging watts, checked by MD5; experimental; pick it by number)"
+      "Now Brief news: Now Brief's News card (top stories for the SIM's country). Now Brief shows it only when Samsung News is installed, and the S23 has none, so this installs Samsung's own Samsung News from the Galaxy Store (36 MB; kept only if signed by Samsung). Stays after a reboot; unpicking uninstalls it. Audio Brief needs no tweak: Now Brief settings > Show Audio Brief button")
+avail=($can_airdrop $can_airdrop 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 $can_ct 1 1 1 1 1 1 $can_lc 1 1 1 $can_ksu 1 $can_rec $can_csc 1 1 1 1 $can_cw $can_cw $can_nb)
+why=("$why_airdrop" "$why_airdrop" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "$why_ct" "" "" "" "" "" "" "$why_lc" "" "" "" "$why_ksu" "" "$why_rec" "$why_csc" "" "" "" "" "$why_cw" "$why_cw" "$why_nb")
 
 # pre-release builds lived in /data/local/tmp/s23tweaks: carry the picks and the Play services backup over
 sh_ "su -c '[ -d /data/local/tmp/s23tweaks ] && [ ! -e $PHONE_DIR/choices ] && mkdir -p $PHONE_DIR && cp -r /data/local/tmp/s23tweaks/choices /data/local/tmp/s23tweaks/backup $PHONE_DIR/ 2>/dev/null; true'" >/dev/null
@@ -207,6 +212,7 @@ fi
 say "Applying: $picked"
 case " $picked " in *" airdrop "*) info "Wi-Fi (and the hotspot) drop for ~30 s while the driver is swapped." ;; esac
 case " $picked " in *" callscreen "*) info "Call screening installs Samsung Language Core as an app update; unlike the rest, a reboot doesn't remove it." ;; esac
+case " $picked " in *" nowbriefnews "*) info "Now Brief news installs Samsung News from the Galaxy Store (needs internet); a reboot doesn't remove it, unpicking does." ;; esac
 case " $picked " in *" airdrop "*|*" wifi7 "*|*" camerahdr "*|*" hdr2023 "*|*" audioeraser "*|*" colortone "*|*" galaxyai "*|*" settingssearch "*|*" callscreen "*) info "The phone downloads the files of the tweaks that need them from GitHub first (needs internet; Wi-Fi recommended)." ;; esac
 info "The screen goes black for ~30 s while Android restarts its framework. Don't unplug the phone."
 r=$(ask "Continue? [Y/n] "); [[ "$r" =~ ^[Nn] ]] && exit 0
@@ -277,6 +283,7 @@ case " $picked " in *" anamorphic "*) info "Anamorphic desqueeze: Camera > Setti
 case " $picked " in *" profps "*) info "Frame-rate unlocks: 24 fps in Video (FHD / UHD / 8K, rear and front); Pro video 4K 25/48/50/100/120 (120 on Wide and Ultrawide), FHD 25/48/50/100, 8K 25, 21:9 Cinema 25/48/50/100/120; Slow motion 4K120 and FHD120 (Log works with Log video on). 24 fps and the 10x need the patched Camera APK (the 10x works on S918BXXUAGZIF today); with a Galaxy Store Camera update or an unknown APK those two are skipped and the XML rates still apply." ;; esac
 case " $picked " in *" uhd60lenses "*) info "4K60 on all lenses: Camera > Video > UHD 60 fps (0.6x/1x/3x/10x lens buttons stay available). Experimental: no stabilization at 3x/10x and the preview can freeze while zooming." ;; esac
 case " $picked " in *" settingssearch "*) info "Settings search: open Settings and tap the search bar." ;; esac
+case " $picked " in *" nowbriefnews "*) info "Now Brief news: open Now Brief; the News card shows after it refreshes. For Audio Brief, turn on Now Brief settings > Show Audio Brief button." ;; esac
 case " $picked " in *" callscreen "*) info "Call screening: Phone > Settings > Call screening. Screening, greeting, voice messages and the AI summary work (with Language Core 4.0.01.24); AI replies are untested." ;; esac
 case " $picked " in *" autoframe "*) info "4K auto framing was reported to make the camera fail (S918B); turn it off if the camera fails to open." ;; esac
 case " $picked " in *" weather "*) info "Weather effect: Wallpaper and style > Lock screen > Weather > Done. It animates only for rain, snow, fog or daytime sun." ;; esac
