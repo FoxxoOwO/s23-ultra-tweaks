@@ -7,7 +7,8 @@
 #   1. refuses a tree with uncommitted or untracked files, an existing vX.Y.Z tag, a version whose versionCode
 #      isn't above every released one, and a missing CHANGELOG section or README bullet
 #   2. writes the version into module/module.prop (version; versionCode = X*1000 + Y*100 + Z),
-#      module/update.json (version, versionCode, zipUrl) and install.sh (VERSION=)
+#      module/update.json (version, versionCode, zipUrl) and install.sh (VERSION=); a tree that already
+#      carries it there (the version was set early) is left as it is
 #   3. runs tools/check.py --release: every check, plus each PAYLOADS file against the payloads release
 #      (name and SHA-256, one read-only `gh api` call)
 #   4. builds out/s23-ultra-tweaks-vX.Y.Z.zip with module/build.sh and saves the release notes next to it
@@ -15,7 +16,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-[ $# = 1 ] || { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+[ $# = 1 ] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 V=$1
 [[ "$V" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || die "the version must look like v1.8.18, not $V"
 CODE=$((10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}))
@@ -42,9 +43,9 @@ grep -qF -- "- **$V**" README.md || die "README.md has no \"- **$V**: ...\" bull
 # ---- 2. the version fields ----
 FILES="module/module.prop module/update.json"
 if [ -f install.sh ] && grep -qE '^[[:space:]]*VERSION=v' install.sh; then FILES="$FILES install.sh"; fi
-ok=0
+ok=0; bumped=1   # bumped: this run changed the version files
 # on any failure from here on, put the version files back: the tree was clean, so this loses nothing
-trap '[ $ok = 1 ] || { git checkout -q -- $FILES; echo "Put the version files back as they were (nothing was released)." >&2; }' EXIT
+trap '[ $ok = 1 ] || [ $bumped = 0 ] || { git checkout -q -- $FILES; echo "Put the version files back as they were (nothing was released)." >&2; }' EXIT
 python3 -I - "$V" "$CODE" $FILES <<'EOF'
 import re, sys
 v, code, paths = sys.argv[1], sys.argv[2], sys.argv[3:]
@@ -55,13 +56,19 @@ EDITS = {
     'install.sh': [(r'^(\s*VERSION=)v\S+', r'\g<1>' + v)],
 }
 for path in paths:
-    with open(path, encoding='utf-8', newline='') as f: s = f.read()
+    with open(path, encoding='utf-8', newline='') as f: s = was = f.read()
     for pat, new in EDITS[path]:
         s, n = re.subn(pat, new, s, count=1, flags=re.M)
         if n != 1: sys.exit('Error: %s has no line matching %s' % (path, pat))
+    if s == was: continue
     with open(path, 'w', encoding='utf-8', newline='') as f: f.write(s)
 EOF
-echo "Version fields set to $V (versionCode $CODE) in: $FILES"
+# a tree whose version was set early already carries $V: then there is no version bump to commit below
+if git diff --quiet -- $FILES; then
+  bumped=0; echo "Version fields were already $V (versionCode $CODE) in: $FILES"
+else
+  echo "Version fields set to $V (versionCode $CODE) in: $FILES"
+fi
 
 # ---- 3. the checks, 4. the zip ----
 python3 -I tools/check.py --release || die "tools/check.py --release failed (see above). Fix it, upload any payload file it names, commit, and run this again."
@@ -74,22 +81,34 @@ zipurl=$(awk -F'"' '$2 == "zipUrl" { print $4 }' module/update.json)
 payloads=$(sed -n 's|^PAYLOAD_URL=.*/releases/download/||p' device/tweaks.sh)
 ok=1
 
-cat <<EOF
-
+echo
+if [ $bumped = 1 ]; then
+  n=1; what=it
+  cat <<EOF
 Ready: $Z, with the version fields changed in the working tree.
 Nothing was pushed, tagged or published. What is left, in this order:
 
   1. Commit the version bump:
        git commit -m "$V" -- $FILES
-  2. Push it to a branch that is NOT main. Phones poll main's module/update.json, and it must not name a
+EOF
+else
+  n=0; what="this commit"   # nothing to commit, so the steps start at the push
+  cat <<EOF
+Ready: $Z. The version fields were already $V, so nothing changed in the working tree.
+Nothing was pushed, tagged or published. What is left, in this order:
+
+EOF
+fi
+cat <<EOF
+  $((n + 1)). Push $what to a branch that is NOT main. Phones poll main's module/update.json, and it must not name a
      zip before that zip exists:
        git push origin HEAD:refs/heads/release-$V
-  3. Create the release from that branch, as a normal release marked Latest (never a pre-release: the README
+  $((n + 2)). Create the release from that branch, as a normal release marked Latest (never a pre-release: the README
      links to the latest release), with the zip attached:
        gh release create $V $Z --target release-$V --latest --title $V --notes-file $N
-  4. Check that the zip URL in module/update.json answers 200:
+  $((n + 3)). Check that the zip URL in module/update.json answers 200:
        curl -sIL -o /dev/null -w '%{http_code}\n' $zipurl
-  5. Only then fast-forward main, and drop the release branch:
+  $((n + 4)). Only then fast-forward main, and drop the release branch:
        git push origin HEAD:main && git push origin --delete release-$V
 
 Payload files stay on the $payloads pre-release; don't attach them to $V.

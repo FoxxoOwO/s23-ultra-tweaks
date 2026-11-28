@@ -6,7 +6,12 @@ SystemUI.tail, and AOD-<patched md5>.tail for each Always On Display build. So t
 SystemUI.tail for the firmware's `systemui` row in CW_ROWS (device/tweaks.sh) and the tail of EVERY `aod`
 row: a Galaxy Store update of the AOD is the same file on every model, and leaving one out is how the
 S918B's AOD lost its watts (#56). A tail that isn't in CW_ROWS, or one under another name, is refused.
-A <name>.row file next to a tail (build.sh writes it) must equal its CW_ROWS row.
+A <name>.row file next to a tail (build.sh writes it) must equal its CW_ROWS row. That, or --stock, is what
+checks a tail against its row. SystemUI.tail has the same name on every firmware, so an unchecked one (taken
+out of a payload, say) is refused: it could be another firmware's. An unchecked AOD tail, which carries its
+patched md5 in its name, is packed with a "not verified" line. Every tail must also start at the byte its row
+keeps (the zip end record it ends with says where), which catches another firmware's SystemUI.tail left next
+to this firmware's SystemUI.row.
 
 usage: pack.py <firmware> <dir with the tails> <out.tar.gz> [--stock <stock apk>]... [--skip-aod <patched md5>]...
   --stock      rebuild the patched APK from this stock APK and its tail, as the phone does, and check its MD5
@@ -14,7 +19,7 @@ usage: pack.py <firmware> <dir with the tails> <out.tar.gz> [--stock <stock apk>
 The archive is ustar, root:root, mode 644, time 0 (tools/mktar.py), so the same tails give the same file.
 Name it chargewatts-<firmware>-<N>.tar.gz with a new N whenever its content changes: released module versions
 keep downloading the name they pin."""
-import hashlib, os, re, subprocess, sys
+import hashlib, os, re, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 
@@ -42,6 +47,18 @@ def md5(path, head=None, tail=None):
         with open(tail, 'rb') as f:
             for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
     return h.hexdigest()
+
+def starts_at(tail):
+    """The byte a tail starts at in its patched APK, or None if it isn't one mkapk.py wrote. A tail ends with
+    the central directory and a 22-byte zip end record, which holds the directory's size and its offset in
+    the APK."""
+    size = os.path.getsize(tail)
+    if size < 22: return None
+    with open(tail, 'rb') as f:
+        f.seek(size - 22); end = f.read()
+    if end[:4] != b'PK\x05\x06': return None
+    cd_size, cd_off = struct.unpack_from('<II', end, 12)
+    return cd_off - (size - 22 - cd_size)
 
 def main(argv):
     pos, stocks, skips = [], [], []
@@ -72,15 +89,24 @@ def main(argv):
         if n not in want and not (n.startswith('AOD-') and n[4:] in skips):
             die('%s.tail is not a name the phone reads for %s: it wants SystemUI.tail and AOD-<patched md5>.tail '
                 'for the aod rows of CW_ROWS (%s)' % (n, fw, ', '.join(sorted(k for k in want if k != 'SystemUI'))))
+    verified = set()   # the tails checked against their CW_ROWS row: by a .row here, by --stock below
     for n, r in want.items():
         if not os.path.isfile(os.path.join(d, n + '.tail')):
             die('%s.tail is missing (the "%s" row, %s): build it with tools/chargewatts/build.sh, or take it from '
-                'the payload it shipped in%s' % (n, ' '.join(r[:4]), r[4], '' if n == 'SystemUI' else
+                'the payload it shipped in%s' % (n, ' '.join(r[:4]), r[4],
+                ' and pass --stock <the stock SystemUI.apk>' if n == 'SystemUI' else
                 '. If %s can never have that AOD build, leave it out with --skip-aod %s' % (fw, r[2])))
+        at = starts_at(os.path.join(d, n + '.tail'))
+        if at != int(r[3]):
+            die('%s.tail %s, but the "%s" row (%s) keeps %s stock bytes: it is not that row\'s tail%s'
+                % (n, 'does not end in a zip end record' if at is None else 'starts at byte %d of its APK' % at,
+                   ' '.join(r[:4]), r[4], r[3], ' (another firmware\'s SystemUI.tail?)' if n == 'SystemUI' else ''))
         rf = os.path.join(d, n + '.row')
-        if os.path.isfile(rf) and open(rf).read().split() != r[:4]:
-            die('%s.row says "%s" but CW_ROWS has "%s": that tail was built for another row'
-                % (n, open(rf).read().strip(), ' '.join(r[:4])))
+        if os.path.isfile(rf):
+            if open(rf).read().split() != r[:4]:
+                die('%s.row says "%s" but CW_ROWS has "%s": that tail was built for another row'
+                    % (n, open(rf).read().strip(), ' '.join(r[:4])))
+            verified.add(n)
 
     for s in stocks:
         m = md5(s); r = [(n, r) for n, r in want.items() if r[1] == m]
@@ -89,6 +115,12 @@ def main(argv):
         got = md5(s, int(r[3]), os.path.join(d, n + '.tail'))
         if got != r[2]: die('%s + %s.tail rebuilds to md5 %s, but its row pins %s' % (s, n, got, r[2]))
         print('checked: %s + %s.tail rebuilds to md5 %s' % (os.path.basename(s), n, got))
+        verified.add(n)
+    if 'SystemUI' not in verified:
+        die('SystemUI.tail is not verified (no SystemUI.row, no --stock). Every firmware\'s is named SystemUI.tail, '
+            'so this one may be another firmware\'s, and no phone on %s could use the payload. Pass --stock <%s\'s '
+            'stock SystemUI.apk> (md5 %s), or build the tail with tools/chargewatts/build.sh, which writes the .row'
+            % (fw, fw, sysui[0][1]))
 
     base = os.path.basename(out)
     if not re.fullmatch(r'chargewatts-%s(-\d+)?\.tar\.gz' % re.escape(fw), base):
@@ -100,6 +132,8 @@ def main(argv):
     sha = r.stdout.strip()
     print('Built %s (%d bytes): %s' % (out, os.path.getsize(out), ', '.join(n + '.tail' for n in names)))
     for s in skips: print('left out on request: AOD-%s.tail' % s)
+    for n in names:
+        if n not in verified: print('not verified: %s.tail (no .row, no --stock)' % n)
     line = 'chargewatts:%s %s %s' % (sysui[0][1], base, sha)
     print('PAYLOADS line: ' + line)
     for p in table('PAYLOADS'):

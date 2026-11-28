@@ -2,7 +2,9 @@
 """Consistency and syntax checks for s23-ultra-tweaks. module/build.sh and tools/release.sh run this.
   tools/check.py             every check that needs no network
   tools/check.py --release   also compare PAYLOADS (device/tweaks.sh) with the files on the payloads release,
-                             by name and SHA-256, in one read-only `gh api` call
+                             by name and SHA-256, in one read-only `gh api` call; and the top CHANGELOG section
+                             and README bullet must be for module.prop's version (without --release they may
+                             be for a later one: the next release's notes)
 It runs every check and lists all that failed; the exit status is 1 if any did."""
 import ast
 import json
@@ -306,23 +308,31 @@ def last_release_tag():
     return (tag, int(m.group(1))) if m else None
 
 
-def check_versions():
-    """One version in five places (and the module's versionCode in two), so a release can't ship half bumped."""
+def check_versions(release=False):
+    """One version in five places (and the module's versionCode in two), so a release can't ship half bumped.
+    Outside --release, CHANGELOG.md and README.md may name a later version instead: the next release's notes,
+    which tools/release.sh wants written and committed before it sets the version fields."""
     prop = dict(l.split("=", 1) for l in read("module/module.prop").splitlines() if "=" in l)
     v = prop.get("version", "")
     assert re.fullmatch(r"v\d+\.\d+\.\d+", v), f"module/module.prop: version={v!r} is not vX.Y.Z"
     upd = json.loads(read("module/update.json"))
     places = {"module/update.json": upd.get("version")}
+    notes = ("CHANGELOG.md (its first heading)", 'README.md (the first "What\'s new" bullet)')
     m = re.search(r"^## (v\S+)", read("CHANGELOG.md"), re.M)
-    places["CHANGELOG.md (its first heading)"] = m.group(1) if m else None
+    places[notes[0]] = m.group(1) if m else None
     m = re.search(r"^- \*\*(v[^*]+)\*\*", read("README.md"), re.M)
-    places['README.md (the first "What\'s new" bullet)'] = m.group(1) if m else None
+    places[notes[1]] = m.group(1) if m else None
     if exists("install.sh"):
         m = re.search(r"^\s*VERSION=(\S+)", read("install.sh"), re.M)
         if m:
             places["install.sh (VERSION=)"] = m.group(1)
-    off = [f"{k} has {val}" for k, val in places.items() if val != v]
+    ahead = {}
+    if not release:
+        ahead = {k: places[k] for k in notes
+                 if re.fullmatch(r"v\d+\.\d+\.\d+", places[k] or "") and version_tuple(places[k]) > version_tuple(v)}
+    off = [f"{k} has {val}" for k, val in places.items() if val != v and k not in ahead]
     assert not off, f"module/module.prop is {v}, but {'; '.join(off)}"
+    assert len(set(ahead.values())) < 2, f"the next release's notes name two versions: {'; '.join(f'{k} has {val}' for k, val in ahead.items())}"
     want_zip = f"/releases/download/{v}/s23-ultra-tweaks-{v}.zip"
     assert str(upd.get("zipUrl", "")).endswith(want_zip), f"module/update.json: zipUrl doesn't end in {want_zip}"
 
@@ -337,7 +347,13 @@ def check_versions():
     else:
         assert code >= last[1], f"versionCode {code} is below the last release's ({last[0]}: {last[1]}); phones would not see the update"
         vs = f"versionCode {code} >= {last[0]}'s {last[1]}"
-    print(f"OK: version {v} in module.prop and {len(places)} other places; {vs}")
+    nxt = f" ({' and '.join(k.split()[0] for k in ahead)} already at {next(iter(ahead.values()))}, the next release's notes)" if ahead else ""
+    print(f"OK: version {v} in module.prop and {len(places) - len(ahead)} other places{nxt}; {vs}")
+
+
+def check_release_versions():
+    """check_versions for --release: the notes at the top of CHANGELOG.md and README.md must be this version's."""
+    check_versions(release=True)
 
 
 def check_readme_numbers():
@@ -415,7 +431,7 @@ def main(argv):
     if argv and not release:
         sys.exit(__doc__)
     checks = [check_line_endings, check_shell_syntax, check_python_syntax, check_tweak_parity, check_tables,
-              check_versions, check_readme_numbers, check_hook_fixtures]
+              check_release_versions if release else check_versions, check_readme_numbers, check_hook_fixtures]
     if release:
         checks.append(check_release_assets)
     failed = 0
