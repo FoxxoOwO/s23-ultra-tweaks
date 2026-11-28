@@ -142,7 +142,7 @@ CAM_APK=/system/priv-app/SamsungCamera/SamsungCamera.apk
 CAMERA_24FPS="174e38e111f53c92eea54fd8b9a8c1c6 b22942b22ec14896bc02277d319b7623 SamsungCamera-24fps-S918BXXUAGZIF.patch S918BXXUAGZIF
 e7c89df10d6607ea1ddeedceee961903 650dc854741a92f54be455fc19cd4c89 SamsungCamera-24fps-17.0.00.43.patch S918WVLU8GZIF"
 # the row for the Camera APK in place now (stock, or our patched copy bound over it)
-cam24_row() { m=$(md5sum $CAM_APK 2>/dev/null | cut -d' ' -f1); echo "$CAMERA_24FPS" | awk -v m="$m" '$1 == m || $2 == m'; }
+cam24_row() { m=$(md5 $CAM_APK); echo "$CAMERA_24FPS" | awk -v m="$m" '$1 == m || $2 == m'; }
 # the bound Camera APK is one whose patch also unhides the 10x (the patch header says so)
 cam24_profps_on() { bound $CAM_APK || return 1; set -- $(cam24_row); [ -n "$1" ] && grep -q BACK_SECOND_TELE $D/files/$3 2>/dev/null; }
 cam24_builds() { echo "$CAMERA_24FPS" | awk '{print $4}' | tr '\n' ' ' | sed 's/ $//; s/ / or /g'; }
@@ -222,7 +222,36 @@ migrate_choices() {
   done
   echo "$mc_o"
 }
-md5() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+# md5 FILE: its MD5, remembered until the reboot (/dev is tmpfs). The APKs and jars the tweaks check are
+# 20-120 MB each, and one apply hashed the same SystemUI.apk up to 11 times, a probe 2 to 6 times.
+# A hash is kept under the file's device, inode, size, modification time and change time, so a bind over the
+# path or a rewritten file gets hashed again (the change time is there because cw_bind gives its copy the
+# stock file's modification time). A file changed less than 2 s before it's hashed is not remembered: its
+# times, in whole seconds, couldn't tell a second quick rewrite apart. If stat can't give the five numbers,
+# every call hashes, as before.
+MD5_CACHE=/dev/s23tweaks_md5
+md5() {
+  md5_k=$(stat -L -c '%d.%i.%s.%Y.%Z' "$1" 2>/dev/null)
+  case "$md5_k" in ''|*[!0-9.]*|.*|*..*|*.) md5_k="" ;; esac
+  md5_v=""
+  if [ -n "$md5_k" ] && [ -f $MD5_CACHE ]; then
+    while read -r md5_ck md5_cv; do
+      [ "$md5_ck" = "$md5_k" ] && [ ${#md5_cv} = 32 ] && { md5_v=$md5_cv; break; }
+    done < $MD5_CACHE
+  fi
+  [ -n "$md5_v" ] && { echo "$md5_v"; return 0; }
+  md5_t=$(date +%s)   # taken before the hash, which can take seconds
+  md5_v=$(md5sum "$1" 2>/dev/null | cut -d' ' -f1)
+  [ -n "$md5_k" ] && [ ${#md5_v} = 32 ] && [ $((md5_t - ${md5_k##*.})) -ge 2 ] &&
+    { echo "$md5_k $md5_v" >> $MD5_CACHE; } 2>/dev/null
+  echo "$md5_v"
+}
+# set_meta FILE MODE LABEL: chmod and chcon, each only when it differs. A patched APK kept on storage and
+# reused at the next boot then keeps its change time, and with it the hash md5 remembers for it.
+set_meta() {
+  [ "$(stat -c %a "$1" 2>/dev/null)" = "$2" ] || chmod $2 "$1"
+  [ -n "$3" ] && [ "$(ls -Z "$1" 2>/dev/null | cut -d' ' -f1)" = "$3" ] || chcon "$3" "$1"
+}
 # the kernel log. dmesg needs the syslog() system call, which an app's seccomp filter forbids (a root shell
 # started from an app, such as a module page, can keep that filter: dmesg dies with SIGSYS and prints
 # nothing); /dev/kmsg is read with plain read() calls
@@ -571,6 +600,10 @@ airdrop_post() {
   pm enable --user 0 com.google.android.mosey/.ExternalSharingService >/dev/null 2>&1 &&
     log "airdrop: Mosey's sharing service enabled" || log "airdrop: warning: could not enable Mosey's sharing service"
   mosey_keep_mounts
+  # v1.8.15-airdropfix moved Mosey's own flag snapshots aside (*.pb.s23off). Play services never rebuilds
+  # them and Mosey then runs on its defaults, so put them back, before gms_flags stops Play services.
+  ns=0; for f in $(mosey_newstore .s23off); do s23off_back "$f" && ns=$((ns + 1)); done
+  [ $ns = 0 ] || { am force-stop com.google.android.mosey; log "airdrop: put back $ns Mosey flag snapshot(s) an earlier version had moved aside"; }
   gms_flags
   gms_bcast_flag
   # mosey_hop_flag: not called until its override reaches Mosey (see the function)
@@ -735,6 +768,17 @@ mosey_newstore() {
       [ "$(head -c 120 "$f" | grep -aoE ' [A-Za-z0-9_.#]+ -?[0-9]+' | head -1 | cut -d' ' -f2)" = "$MOSEY_CFG" ] && echo "$f"
     done
 }
+# A snapshot the module moved aside is <file>.pb.s23off, next to where it was (gms_flags and gms_bcast_flag
+# do it to the newer store's Nearby and core snapshots; v1.8.15-airdropfix did it to Mosey's).
+# s23off_back FILE.s23off: put it back, unless Play services has made a new one since: then the old copy goes.
+# 0 = put back.
+s23off_back() { if [ -e "${1%.s23off}" ]; then rm -f "$1"; return 1; fi; mv "$1" "${1%.s23off}"; }
+# every moved-aside snapshot back (unflag, cleanup): nothing of the module's stays in Play services' storage
+s23off_all() {
+  for f in $(find /data/data/com.google.android.gms/app_phenotype_shared /data/user_de/0/com.google.android.gms/app_phenotype_shared \
+    -name '*.pb.s23off' 2>/dev/null); do s23off_back "$f"; done
+  return 0
+}
 mosey_hop_flag() {
   G=/data/data/com.google.android.gms; DB=$G/databases/phenotype.db; SQ=$AIR/sqlite3; W=$R/gms3; rm -rf $W; mkdir -p $W
   [ -f $DB ] || return
@@ -751,9 +795,7 @@ mosey_hop_flag() {
   [ "$ok" = ok ] || { log "airdrop: Play services database check failed ($ok); Wi-Fi channel hopping not set"; rm -rf $W; return; }
   am force-stop com.google.android.gms; am force-stop com.google.android.mosey
   cat $W/p.db > $DB && rm -f $DB-wal $DB-shm
-  # put back snapshots that v1.8.15-airdropfix moved aside
-  ns=0; for f in $(mosey_newstore .s23off); do mv -f "$f" "${f%.s23off}" && ns=$((ns + 1)); done
-  log "airdrop: Mosey Wi-Fi channel hopping override set in Play services' database (not in effect yet; $ns moved-aside snapshot(s) restored)"
+  log "airdrop: Mosey Wi-Fi channel hopping override set in Play services' database (not in effect yet)"
   rm -rf $W
 }
 
@@ -1283,7 +1325,7 @@ CH_KEY=CAMERA_CONFIG_VENDOR_LIB_INFO
 camerahdr_stage() {
   set -- $CH_MD5
   for f in $CH_LIBS; do
-    [ "$(md5sum $PL/camerahdr/$f 2>/dev/null | cut -d' ' -f1)" = "$1" ] || { log "camerahdr: its download is missing $f (or it's damaged); skipped"; return 1; }
+    [ "$(md5 $PL/camerahdr/$f)" = "$1" ] || { log "camerahdr: its download is missing $f (or it's damaged); skipped"; return 1; }
     shift
   done
   v=$(grep -o "<SEC_FLOATING_FEATURE_$CH_KEY>[^<]*" $FF | cut -d'>' -f2)
@@ -1311,7 +1353,7 @@ H23_MD5="2af454af1421426ee3ec3ea1462a30cf af98599bd1b23a44834626e60b1057bf dad37
 hdr2023_check() {
   set -- $H23_MD5
   for f in $H23_LIBS; do
-    [ "$(md5sum $PL/hdr2023/$f 2>/dev/null | cut -d' ' -f1)" = "$1" ] || { log "hdr2023: its download is missing $f (or it's damaged); skipped"; return 1; }
+    [ "$(md5 $PL/hdr2023/$f)" = "$1" ] || { log "hdr2023: its download is missing $f (or it's damaged); skipped"; return 1; }
     shift
   done
 }
@@ -1620,7 +1662,7 @@ colortone_stage() {
   return 0
 }
 colortone_bind() {
-  sm=$(md5sum $SETTINGS | cut -d' ' -f1)
+  sm=$(md5 $SETTINGS)
   set -- $(ead_row); eb=$1; SETTINGS_STOCK_MD5=${2:-none}; SETTINGS_EAD_MD5=${3:-none}
   set -- $(nh_row); NHM=${3:-none}; NHE=${5:-none}   # highlights patches this same APK, on top of ours
   if [ "$sm" = $SETTINGS_EAD_MD5 ] || [ "$sm" = $NHE ]; then :   # an earlier apply this boot had the right layer
@@ -1630,20 +1672,20 @@ colortone_bind() {
       # a highlights-only bind from an earlier apply in this boot: drop it and rebuild from stock, so
       # highlights_bind can stack its patch on ours below (the two touch different bytes of the dex)
       umount $SETTINGS 2>/dev/null
-      sm=$(md5sum $SETTINGS | cut -d' ' -f1)
+      sm=$(md5 $SETTINGS)
     fi
     if [ "$sm" != $SETTINGS_STOCK_MD5 ]; then
       log "colortone: Settings isn't the $(ead_builds) build, so the Adaptive color tone switch stays hidden"; return
     fi
     P=$PL/colortone/SecSettings.apk   # the patched copy stays on storage and is reused at the next boot
-    if [ "$(md5sum $P 2>/dev/null | cut -d' ' -f1)" != $SETTINGS_EAD_MD5 ]; then
+    if [ "$(md5 $P)" != $SETTINGS_EAD_MD5 ]; then
       cp $SETTINGS $P.new
       grep -v '^#' $D/files/SecSettings-ead-$eb.patch | tr -d '\r' | while read off oct; do
         printf "\\$oct" | dd of=$P.new bs=1 seek=$off conv=notrunc 2>/dev/null; done
-      [ "$(md5sum $P.new | cut -d' ' -f1)" = $SETTINGS_EAD_MD5 ] || { rm -f $P.new; fail "colortone: Settings patch gave the wrong file"; }
+      [ "$(md5 $P.new)" = $SETTINGS_EAD_MD5 ] || { rm -f $P.new; fail "colortone: Settings patch gave the wrong file"; }
       mv $P.new $P
     fi
-    chmod 644 $P; chcon u:object_r:system_file:s0 $P
+    set_meta $P 644 u:object_r:system_file:s0
     mount -o bind,ro $P $SETTINGS || fail "colortone: bind $SETTINGS"
     am force-stop com.android.settings
   fi
@@ -1652,7 +1694,7 @@ colortone_bind() {
 # Its page is hidden because the bool that getAvailabilityStatus() reads is false, so patch the return
 # value instead of the resource: the arsc differs per build, the dex differs only in that literal.
 highlights_bind() {
-  sm=$(md5sum $SETTINGS | cut -d' ' -f1)
+  sm=$(md5 $SETTINGS)
   set -- $(nh_row); eb=$1; stock=${2:-none}; nhm=${3:-none}; ead=${4:-none}; nhe=${5:-none}
   [ -z "$eb" ] && { log "highlights: Settings isn't the $(nh_builds) build, so its page stays hidden"; return; }
   P=$PL/highlights/SecSettings.apk
@@ -1662,15 +1704,15 @@ highlights_bind() {
     $ead) pf=$D/files/SecSettings-nh-ead-$eb.patch; want=$nhe ;;   # colortone is bound under us
     *) log "highlights: Settings isn't the $eb or colortone build, so its page stays hidden"; return ;;
   esac
-  if [ -n "${pf:-}" ]; then
+  if [ "$(md5 $P)" != $want ]; then   # the patched copy stays on storage and is reused at the next boot, as colortone's is
     mkdir -p $PL/highlights
     rm -f $P.new; cp $SETTINGS $P.new
     grep -v '^#' $pf | tr -d '\r' | while read off oct; do
       printf "\\$oct" | dd of=$P.new bs=1 seek=$off conv=notrunc 2>/dev/null; done
-    [ "$(md5sum $P.new | cut -d' ' -f1)" = $want ] || { rm -f $P.new; fail "highlights: Settings patch gave the wrong file"; }
+    [ "$(md5 $P.new)" = $want ] || { rm -f $P.new; fail "highlights: Settings patch gave the wrong file"; }
     mv $P.new $P
   fi
-  chmod 644 $P; chcon u:object_r:system_file:s0 $P
+  set_meta $P 644 u:object_r:system_file:s0
   mount -o bind,ro $P $SETTINGS || fail "highlights: bind $SETTINGS"
   am force-stop com.android.settings
   log "highlights: its page is on (Settings > Notifications > Advanced settings)"
@@ -1684,22 +1726,22 @@ cam24fps_bind() {
     { log "profps: Samsung Camera is updated from the Galaxy Store; the XML frame rates still apply, 24 fps and the 10x stay hidden until its updates are uninstalled"; return 0; }
   CAM_STOCK_MD5=$1; CAM_PATCHED_MD5=$2; cpf=$3
   [ -f $D/files/$cpf ] || { log "profps: patch file $cpf is missing; the XML frame rates still apply, 24 fps and the 10x stay hidden"; return 0; }
-  cm=$(md5sum $CAM_APK | cut -d' ' -f1)
+  cm=$(md5 $CAM_APK)
   if [ "$cm" = $CAM_PATCHED_MD5 ]; then :   # already patched (an earlier apply this boot)
   else
     mkdir -p $PL/cam24fps
     P=$PL/cam24fps/SamsungCamera.apk   # patched copy stays on storage and is reused at the next boot
-    if [ "$(md5sum $P 2>/dev/null | cut -d' ' -f1)" != $CAM_PATCHED_MD5 ]; then
+    if [ "$(md5 $P)" != $CAM_PATCHED_MD5 ]; then
       cp $CAM_APK $P.new
       grep -v '^#' $D/files/$cpf | tr -d '\r' | while read off oct; do
         printf "\\$oct" | dd of=$P.new bs=1 seek=$off conv=notrunc 2>/dev/null; done
-      if [ "$(md5sum $P.new | cut -d' ' -f1)" != $CAM_PATCHED_MD5 ]; then
+      if [ "$(md5 $P.new)" != $CAM_PATCHED_MD5 ]; then
         rm -f $P.new
         log "profps: the Camera patch didn't match this APK; the XML frame rates still apply, 24 fps and the 10x stay hidden"; return 0
       fi
       mv $P.new $P
     fi
-    chmod 644 $P; chcon u:object_r:system_file:s0 $P
+    set_meta $P 644 u:object_r:system_file:s0
     mount -o bind,ro $P $CAM_APK || fail "profps: bind $CAM_APK"
     am force-stop com.sec.android.app.camera
   fi
@@ -2413,30 +2455,68 @@ aod_apk() { pm path $AOD_PKG 2>/dev/null | sed -n 's/^package://p' | head -n 1; 
 cw_rowof() { m=$(md5 "$2"); echo "$CW_ROWS" | awk -v k=$1 -v m="$m" '$1 == k && ($2 == m || $3 == m)'; }   # cw_rowof <kind> <apk>
 cw_row() { cw_rowof systemui $SYSUI; }
 cw_patched() { [ -n "$2" ] && bound "$2" && [ "$(md5 "$2")" = "$(cw_rowof $1 "$2" | cut -d' ' -f3)" ]; }
-cw_on() { cw_patched systemui $SYSUI; }
-w7icon_on() { cw_patched systemui $SYSUI && [ -f /data/user_de/0/com.android.systemui/files/s23tweaks_wifi7icon ]; }
+# One patched SystemUI serves both tweaks, so the bind alone doesn't say which is on: each needs its own switch
+# file too (CW_FLAG, W7_FLAG below). The file is tested first: without it there's no SystemUI.apk to hash.
+cw_on() { [ -f $CW_FLAG ] && cw_patched systemui $SYSUI; }
+w7icon_on() { [ -f $W7_FLAG ] && cw_patched systemui $SYSUI; }
 cw_ours() { grep " $1 " /proc/1/mountinfo | grep -q "/payload/chargewatts/"; }   # bound by chargewatts (any version)
 cw_aod_data() { a=$(aod_apk); case "$a" in /data/*) cw_ours "$a" && echo "$a" ;; esac; }   # our bind over a Store update
 cw_aod_on() { a=$(aod_apk); cw_patched aod "$a"; }   # the active AOD apk (built-in or a Store update) is patched
 sysui_restart() { p=$(pidof com.android.systemui) && kill $p; }   # persistent: Android starts it again at once
+# sysui_stable <uptime second, taken before the restart>: SystemUI came back and has kept one pid for 10 s.
+# The check runs at the end of the apply, so a SystemUI that started after the restart and is 10 s old by
+# then passes at once (its start time is field 22 of /proc/<pid>/stat, in 1/100 s since boot). Otherwise it's
+# looked at once a second until the same pid was there 10 times in a row, for up to a minute.
+sysui_stable() {
+  ss_n=0; ss_p=""; ss_c=0
+  while [ $ss_n -lt 60 ]; do
+    ss_q=$(pidof com.android.systemui | cut -d' ' -f1)
+    if [ -n "$ss_q" ]; then
+      ss_s=$(sed 's/.*) //' /proc/$ss_q/stat 2>/dev/null | cut -d' ' -f20); ss_s=${ss_s%??}
+      case "$ss_s" in ''|*[!0-9]*) ;; *) [ $ss_s -ge $1 ] && [ $(($(cut -d. -f1 /proc/uptime) - ss_s)) -ge 10 ] && return 0 ;; esac
+      if [ "$ss_q" = "$ss_p" ]; then ss_c=$((ss_c + 1)); [ $ss_c -ge 10 ] && return 0; else ss_c=0; ss_p=$ss_q; fi
+    else ss_c=0; ss_p=""; fi
+    [ $ss_n = 0 ] && log "chargewatts/wifi7icon: checking that SystemUI stays up with the patched copy (about 10 s)"
+    sleep 1; ss_n=$((ss_n + 1))
+  done
+  return 1
+}
+# A patched SystemUI that doesn't stay up is taken off again (cw_rollback) and its md5 kept here, so the
+# automatic apply at boot doesn't bind it at every boot. An apply from the module page tries it again, and
+# so does a boot apply once an update brings another patched copy (another md5).
+CW_BAD=$V/cw.bad
+cw_bad() { [ "${S23T_BOOT:-0}" = 1 ] && [ -s $CW_BAD ] && [ "$(cat $CW_BAD)" = "$(cw_row | cut -d' ' -f3)" ]; }
+cw_rollback() {
+  set -- $(cw_row); [ -n "$3" ] && echo "$3" > $CW_BAD
+  if cw_off; then sysui_restart; cr_w="so the stock one is back"
+  else cr_w="and it couldn't be taken off; reboot to get the stock one back"; fi
+  for cr_x in chargewatts wifi7icon; do
+    has $cr_x && log "$cr_x: skipped: SystemUI didn't stay up with the patched copy, $cr_w. Apply again to retry; until then the apply at boot leaves it off"
+  done
+}
 # cw_bind <kind> <apk>: rebuild the patched copy from the stock APK + its tail and bind it read-only. The tail
 # is SystemUI.tail for systemui, AOD-<patched md5>.tail for aod (so the built-in and a Store update can both
 # ship in one payload). 0 = newly bound, 1 = failed, 2 = already bound. A bind is read-write whatever "ro"
 # says, and Android then won't precompile the app and runs it from bytecode, so hidemnt remounts it read-only.
 cw_bind() {
   k=$1; t=$2; set -- $(cw_rowof $k "$t")   # $1 kind, $2 stock md5, $3 patched md5, $4 keep bytes
+  [ -n "$4" ] || { log "chargewatts: no patched copy is made for $t; left as it is"; return 1; }   # no row: nothing to name or build a copy from
   [ $k = systemui ] && n=SystemUI || n=AOD-$3
   cw_patched $k "$t" && return 2
   bound "$t" && umount -l "$t"   # someone else's or an older copy: start from stock
   P=$PL/chargewatts/$n.apk
-  if [ "$(md5 $P 2>/dev/null)" != $3 ]; then
+  if [ "$(md5 $P)" != $3 ]; then
     [ -f $PL/chargewatts/$n.tail ] || { log "chargewatts: $n: download missing"; return 1; }
     head -c $4 "$t" > $P.new && cat $PL/chargewatts/$n.tail >> $P.new
     [ "$(md5 $P.new)" = $3 ] || { rm -f $P.new; log "chargewatts: the rebuilt $n isn't the expected one"; return 1; }
     mv $P.new $P
   fi
-  chmod 644 $P; chcon "$(ls -Z "$t" | cut -d' ' -f1)" $P   # keep the stock file's label (system_file or apk_data_file)
-  touch -r "$t" $P   # and its time, so the package manager doesn't re-check the signature (see above)
+  # The stock file's label (system_file or apk_data_file) and its time, so the package manager doesn't re-check
+  # the signature (see above). Each is set only when it differs (set_meta), so the copy is hashed once in a
+  # boot, not after every bind.
+  set_meta $P 644 "$(ls -Z "$t" | cut -d' ' -f1)"
+  cb_t=$(stat -c %y "$t" 2>/dev/null)   # the full time, to the nanosecond
+  [ -n "$cb_t" ] && [ "$(stat -c %y $P 2>/dev/null)" = "$cb_t" ] || touch -r "$t" $P
   mount -o bind $P "$t" || { log "chargewatts: couldn't bind the patched $n"; return 1; }
   [ -x $HIDEMNT ] || chmod 755 $HIDEMNT 2>/dev/null
   $HIDEMNT rdonly "$t" 2>/dev/null || log "chargewatts: warning: couldn't make the $n bind read-only, so it runs uncompiled (slower)"
@@ -2456,30 +2536,40 @@ cw_steps() {
   printf '%s\n%s\n' "$soc" "$iout" > $CW_STEPS.new && chown $(stat -c %u:%g $F) $CW_STEPS.new && chmod 644 $CW_STEPS.new &&
     chcon "$(ls -Zd $F | cut -d' ' -f1)" $CW_STEPS.new && mv $CW_STEPS.new $CW_STEPS || rm -f $CW_STEPS.new
 }
-# chargewatts and wifi7icon share this one patched SystemUI (built from both hooks); each hook is self-gated
-# in S23Wifi7 on a flag the module writes here, so either tweak can be off while the other keeps the bind.
+# chargewatts and wifi7icon share this one patched SystemUI (built from both hooks); each SystemUI hook is
+# gated in S23Wifi7 on a flag the module writes here, so either tweak can be off while the other keeps the bind.
+# The Always On Display hook has no flag (it calls S23Watts directly): without chargewatts cw_apply takes the
+# patched AOD copy off instead.
 CW_FLAG=/data/user_de/0/com.android.systemui/files/s23tweaks_chargewatts
 W7_FLAG=/data/user_de/0/com.android.systemui/files/s23tweaks_wifi7icon
-cw_flag() {   # cw_flag <path> 1|0: touch (owner/label like SystemUI's own files) or remove the gate flag
+cw_flag() {   # cw_flag <path> 1|0 <tweak>: touch (owner/label like SystemUI's own files) or remove the gate flag
   if [ "$2" = 1 ]; then
-    [ -f "$1" ] && return 0; F=${1%/*}; [ -d "$F" ] || return 0
-    : > "$1.new" && chown $(stat -c %u:%g "$F") "$1.new" && chmod 644 "$1.new" &&
-      chcon "$(ls -Zd "$F" | cut -d' ' -f1)" "$1.new" && mv "$1.new" "$1" || rm -f "$1.new"
+    [ -f "$1" ] && return 0; F=${1%/*}
+    [ -d "$F" ] && : > "$1.new" && chown $(stat -c %u:%g "$F") "$1.new" && chmod 644 "$1.new" &&
+      chcon "$(ls -Zd "$F" | cut -d' ' -f1)" "$1.new" && mv "$1.new" "$1" && return 0
+    rm -f "$1.new"; log "$3: couldn't write its switch file in SystemUI's storage ($F), so it stays off"; return 1
   else rm -f "$1"; fi
 }
-cw_flags() { cw_flag $CW_FLAG $(has chargewatts && echo 1 || echo 0); cw_flag $W7_FLAG $(has wifi7icon && echo 1 || echo 0); }
+cw_flags() { cw_flag $CW_FLAG $(has chargewatts && echo 1 || echo 0) chargewatts; cw_flag $W7_FLAG $(has wifi7icon && echo 1 || echo 0) wifi7icon; }
 # cw_apply: bind the one patched SystemUI for chargewatts and/or wifi7icon (AOD only for chargewatts), writing
-# each tweak's gate flag. Returns 0 when SystemUI has to restart to load a newly bound patched copy.
+# each tweak's gate flag. Returns 0 when SystemUI has to restart: to load a newly bound patched copy, or the
+# stock Always On Display once its patched copy came off.
 cw_apply() {
   cw_ours $SYSUI && [ -z "$(cw_row)" ] && umount -l $SYSUI   # an older copy: back to stock, which has a row
   [ -n "$(cw_row)" ] || { log "chargewatts/wifi7icon: this phone's SystemUI (md5 $(md5 $SYSUI)) isn't one the patch was made for; skipped"; return 1; }
+  cwf=0; [ -f $CW_FLAG ] && cwf=1; w7f=0; [ -f $W7_FLAG ] && w7f=1   # which was on before, for the log
   cw_flags                      # gate flags first, so a flag-only change takes effect live without a restart
   has chargewatts && cw_steps
   ch=0; cw_bind systemui $SYSUI; r=$?
   [ $r = 1 ] && return 1; [ $r = 0 ] && ch=1
-  aod=0
-  if has chargewatts; then
-    a=$(aod_apk)   # patch whichever AOD apk is active: the built-in, or a Galaxy Store update in /data/app
+  aod=0; aodoff=0
+  a=$(aod_apk)   # whichever AOD apk is active: the built-in, or a Galaxy Store update in /data/app
+  if ! has chargewatts; then
+    # wifi7icon alone: the AOD hook has no flag, so a patched AOD left from chargewatts would keep showing
+    # the watts. Take our AOD copies off; SystemUI runs the AOD as a plugin and restarts to load the stock one.
+    for t in $AOD_SYS "$a"; do [ -n "$t" ] && cw_ours "$t" && umount -l "$t" && aodoff=1; done
+    rm -f $CW_STEPS
+  else
     [ -n "$a" ] && cw_ours "$a" && [ -z "$(cw_rowof aod "$a")" ] && umount -l "$a"   # an older AOD copy
     if [ -z "$a" ]; then log "chargewatts: no Always On Display app; lock screen only"
     elif [ -z "$(cw_rowof aod "$a")" ]; then
@@ -2489,12 +2579,25 @@ cw_apply() {
       cw_bind aod "$a"; r=$?; [ $r = 0 ] && ch=1; [ $r != 1 ] && aod=1
     fi
   fi
-  [ $ch = 0 ] && [ -f /dev/s23tweaks_cw ] && { log "chargewatts/wifi7icon: already on (gate flags updated)"; return 1; }   # SystemUI already live; flag writes above took effect
-  cmd package compile -m speed-profile -f com.android.systemui >/dev/null 2>&1 ||
+  # the tweak that isn't picked: its flag is gone (cw_flags), and for chargewatts the patched AOD too
+  if ! has chargewatts && { [ $cwf = 1 ] || [ $aodoff = 1 ]; }; then
+    log "chargewatts: not picked; the charging watts are off$([ $aodoff = 1 ] && echo " (stock Always On Display back)")"; fi
+  ! has wifi7icon && [ $w7f = 1 ] && log "wifi7icon: not picked; the Wi-Fi 7 icon is off"
+  if [ $ch = 0 ] && [ -f /dev/s23tweaks_cw ]; then   # SystemUI already runs the patched copy; the flag writes above took effect
+    has chargewatts && [ -f $CW_FLAG ] && log "chargewatts: $([ $cwf = 1 ] && echo "already on" || echo "on (the patched SystemUI was already loaded)")"
+    has wifi7icon && [ -f $W7_FLAG ] && log "wifi7icon: $([ $w7f = 1 ] && echo "already on" || echo "on (the patched SystemUI was already loaded)")"
+    [ $aodoff = 1 ] || return 1
+    # only the patched AOD came off: SystemUI's own copy is unchanged, so only the AOD is looked at again
+    cmd package compile -m speed-profile $AOD_PKG >/dev/null 2>&1
+    return 0
+  fi
+  # No -f: a compile is skipped when the code compiled at an earlier boot still fits this exact file (Android
+  # checks it by the dex checksums), and done when it doesn't. -f compiled both again at every boot.
+  cmd package compile -m speed-profile com.android.systemui >/dev/null 2>&1 ||
     log "chargewatts/wifi7icon: warning: precompiling SystemUI failed; it runs uncompiled until Android does it"
-  [ $aod = 1 ] && cmd package compile -m speed-profile -f $AOD_PKG >/dev/null 2>&1
-  has chargewatts && log "chargewatts: $([ $aod = 1 ] && echo "lock screen, Always On Display and charging notification show" || echo "lock screen and charging notification show") the charging watts (experimental; if the lock screen, AOD or status bar misbehaves, unpick this)"
-  has wifi7icon && log "wifi7icon: a Wi-Fi 7 connection now shows the Wi-Fi 7 status icon (experimental; if the status bar misbehaves, unpick this)"
+  { [ $aod = 1 ] || [ $aodoff = 1 ]; } && cmd package compile -m speed-profile $AOD_PKG >/dev/null 2>&1
+  has chargewatts && [ -f $CW_FLAG ] && log "chargewatts: $([ $aod = 1 ] && echo "lock screen, Always On Display and charging notification show" || echo "lock screen and charging notification show") the charging watts (experimental; if the lock screen, AOD or status bar misbehaves, unpick this)"
+  has wifi7icon && [ -f $W7_FLAG ] && log "wifi7icon: a Wi-Fi 7 connection now shows the Wi-Fi 7 status icon (experimental; if the status bar misbehaves, unpick this)"
   return 0
 }
 cw_off() {
@@ -2502,8 +2605,9 @@ cw_off() {
   for t in $SYSUI $AOD_SYS "$a"; do [ -n "$t" ] && bound "$t" && umount -l "$t"; done
   bound $SYSUI && return 1
   rm -f /dev/s23tweaks_cw $CW_STEPS $CW_FLAG $W7_FLAG
-  cmd package compile -m speed-profile -f com.android.systemui >/dev/null 2>&1   # the stock dex has its own compiled code
-  [ $aodp = 1 ] && cmd package compile -m speed-profile -f $AOD_PKG >/dev/null 2>&1
+  # not forced either: Android compiles the stock files again only when the compiled code it has doesn't fit them
+  cmd package compile -m speed-profile com.android.systemui >/dev/null 2>&1
+  [ $aodp = 1 ] && cmd package compile -m speed-profile $AOD_PKG >/dev/null 2>&1
   return 0
 }
 
@@ -2815,7 +2919,8 @@ is_on() {
     camerahdr) grep -q 'mfhdr.arcsoft.v4' $FF 2>/dev/null && [ -f /system/lib64/liblow_light_hdr.arcsoft.so ] ;;
     audioeraser) [ -f /system/etc/fastScanner.tflite ] ;;
     hdr2023) bound /system/lib64/libae_bracket_hdr.arcsoft.so && bound /system/lib64/libhybrid_high_dynamic_range.arcsoft.so ;;
-    colortone) sm=$(md5sum $SETTINGS | cut -d' ' -f1); set -- $(ead_row); [ "$sm" = "${3:-none}" ] || [ "$sm" = "$(nh_row | cut -d' ' -f5)" ] ;;
+    # only a bind can put a patched Settings there, so without one there's nothing to hash
+    colortone) bound $SETTINGS || return 1; sm=$(md5 $SETTINGS); set -- $(ead_row); [ "$sm" = "${3:-none}" ] || [ "$sm" = "$(nh_row | cut -d' ' -f5)" ] ;;
     tenbit) bound $TB_LIB && [ "$(md5 $TB_LIB)" = "$(md5 $V/tenbit.so)" ] ;;
     galaxyai) bound /system/priv-app/SamsungSmartSuggestions/SamsungSmartSuggestions.apk ;;
     highlights) nh_on && bound $FF && grep -q '<SEC_FLOATING_FEATURE_GENAI_CONFIG_LLM_VERSION>0\.[7-9][0-9]' $FF 2>/dev/null ;;
@@ -2863,7 +2968,8 @@ apply)
     { is_on $x || { [ $x = colortone ] && [ -f /system/priv-app/$EAD/$EAD.apk ]; }; } &&
       log "$x: not picked, but still on from an earlier apply in this boot; a reboot turns it off"
   done
-  has chargewatts && cw_ours $SYSUI && [ -z "$(cw_row)" ] && umount -l $SYSUI   # an older chargewatts copy hides the stock md5 the download is keyed by
+  # an older version's patched SystemUI hides the stock md5 the download is keyed by (either tweak needs that download)
+  { has chargewatts || has wifi7icon; } && cw_ours $SYSUI && [ -z "$(cw_row)" ] && umount -l $SYSUI
   payload_fetch   # before the AirDrop driver swap takes Wi-Fi down
   if has airdrop; then
     wifi_off && WIFI_WAS_OFF=1   # before the driver swap turns it on; wifi7_check turns it back off
@@ -2958,15 +3064,23 @@ $CF_PROFPS"
     else log "hotspot6g: KernelSU resetprop not found; the 6 GHz override stays until a reboot"; fi
   fi
   apk_binds
-  cw_restart=0
-  if has chargewatts || has wifi7icon; then cw_apply && cw_restart=1
-  elif cw_ours $SYSUI; then cw_off && { log "chargewatts/wifi7icon: not picked; stock SystemUI back"; cw_restart=1; }; fi
+  cw_restart=0; cw_check=0
+  if has chargewatts || has wifi7icon; then
+    if cw_bad; then
+      for x in chargewatts wifi7icon; do
+        has $x && log "$x: skipped: SystemUI didn't stay up with the patched copy last time; apply from the module page to try it again"
+      done
+    else cw_apply && cw_restart=1; fi
+  elif cw_ours $SYSUI; then cw_off && { log "chargewatts/wifi7icon: not picked; stock SystemUI back"; cw_restart=1; }
+  else rm -f $CW_STEPS $CW_FLAG $W7_FLAG; fi   # neither picked and no bind (a reboot took it off): their files in SystemUI's storage go too
+  cw_t0=$(cut -d. -f1 /proc/uptime)   # before the restarts below: sysui_stable wants a SystemUI started after this
   if [ $restart = 1 ]; then
     cwd=$(cw_aod_data); [ -n "$cwd" ] && umount -l "$cwd"   # no bind over a /data/app apk while the package manager rescans
     restart_framework
     [ -n "$cwd" ] && has chargewatts && cw_bind aod "$(aod_apk)" && sysui_restart
   fi
-  [ $cw_restart = 1 ] && { [ $restart = 1 ] || sysui_restart; { has chargewatts || has wifi7icon; } && touch /dev/s23tweaks_cw; }
+  # SystemUI restarts with the patched copy; it's marked live (and kept) only once it has stayed up, see below
+  [ $cw_restart = 1 ] && { [ $restart = 1 ] || sysui_restart; { has chargewatts || has wifi7icon; } && cw_check=1; }
   if has hideksu; then hidemnt_start                                   # after the restart, so it catches the respawned apps
   elif hidemnt_running; then hidemnt_stop; log "hideksu: app mount-hiding stopped (not picked)"; fi
   has hotspot6g && hotspot6g_post
@@ -2985,6 +3099,12 @@ $CF_PROFPS"
   if has wearretry; then wr_set on && log "wearretry: on; Play services no longer retries the watch while it's away (untested: if the watch stops reconnecting, unpick this)"
   elif wr_live; then wr_set off && log "wearretry: not picked; Play services' own watch retry setting is back"; fi
   [ $restart = 1 ] && statusbar_wifi_refresh   # the framework restart can drop the Wi-Fi status-bar icon
+  # A patched SystemUI that keeps crashing must not stay bound, or be bound again at every boot: it counts as
+  # live once SystemUI has kept one pid for 10 s. Checked here, at the end, so those seconds mostly passed
+  # while the rest of the apply ran.
+  if [ $cw_check = 1 ]; then
+    if sysui_stable $cw_t0; then rm -f $CW_BAD; touch /dev/s23tweaks_cw; else cw_rollback; fi
+  fi
   on=""; off=""; for x in $picks; do if is_on $x; then on="$on $x"; else off="$off $x"; fi; done
   log "on:${on:- none}"
   [ -n "$off" ] && log "not on:$off (the reason is in the lines above)"
@@ -3116,7 +3236,7 @@ status)
   echo "audioeraser: $([ -f /system/etc/fastScanner.tflite ] && echo on || echo off), engine $(same_size /system/lib64/$VE $PL/audioeraser/$VE && echo S24 || echo stock)"
   echo "colortone: Settings $(bound $SETTINGS && echo patched || echo stock), service $([ -f /system/priv-app/$EAD/$EAD.apk ] && echo on || echo off)"
   echo "galaxyai: $(for p in $GAI_APPS; do n=${p#*/}; printf '%s=%s ' $n "$(same_size /system/$p/$n.apk $PL/galaxyai/$n.apk && echo S24 || echo stock)"; done)C2PA=$(same_size $C2PA $D/files/libC2paDps-shim.so && echo shim || echo stock)"
-  echo "chargewatts: $(if cw_on; then echo "lock screen on, AOD $(cw_aod_on && echo on || { [ -n "$(cw_rowof aod "$(aod_apk)")" ] && echo "off (apply again)" || echo "off (this Always On Display version isn't one the patch was made for)"; })"; elif [ -n "$(cw_row)" ]; then echo off; else echo "not available for this SystemUI"; fi)"
+  echo "chargewatts: $(if cw_on; then echo "lock screen on, AOD $(cw_aod_on && echo on || { [ -n "$(cw_rowof aod "$(aod_apk)")" ] && echo "off (apply again)" || echo "off (this Always On Display version isn't one the patch was made for)"; })"; elif [ -n "$(cw_row)" ] || cw_ours $SYSUI; then echo off; else echo "not available for this SystemUI"; fi)"
   echo "wifi7icon: $(if w7icon_on; then echo "on (a Wi-Fi 7 connection shows the Wi-Fi 7 icon)"; elif [ -n "$(cw_row)" ] || cw_ours $SYSUI; then echo off; else echo "not available for this SystemUI"; fi)"
   echo "vulkan:   renderer $(getprop debug.hwui.renderer | grep . || echo default)"
   echo "hideksu:  $(hideksu_on && echo "on (KernelSU manager hidden from apps)" || { bound $KSUJAR && echo "bound, waiting for a framework restart" || echo off; }); mounts $(hidemnt_running && { n=$(hidemnt_count); [ "$n" -gt 0 ] 2>/dev/null && echo "hidden from user-installed apps ($n override(s))" || echo "hidden from user-installed apps"; } || { grep -qw hideksu $V/choices 2>/dev/null && echo "visible to apps (the hiding daemon isn't running; apply again to restart it)" || echo "visible to apps"; })"
@@ -3139,6 +3259,8 @@ cleanup)
   say() { /system/bin/log -t s23tweaks "cleanup: $*" 2>/dev/null; echo "$*"; }   # Android's log: log() here is ours
   [ -s $HIST ] && : > $REMOVED   # an apply ran in this boot: its binds outlive the files deleted below
   [ -x $AIR/sqlite3 ] && sh "$0" unflag >/dev/null 2>&1 && say "Play services flag overrides removed"
+  s23off_all   # the snapshots moved aside in Play services' storage, also when unflag couldn't run
+  rm -f $CW_STEPS $CW_FLAG $W7_FLAG   # chargewatts' and wifi7icon's files in SystemUI's storage
   if [ -f $V/undo/languagecore ] && pm path $LC_PKG >/dev/null 2>&1; then
     pm uninstall $LC_PKG >/dev/null 2>&1 && say "Language Core uninstalled"
     for k in call_screening call_screening_auto_screening_onoff call_screening_voice call_screening_voice_speech_rate; do
@@ -3355,6 +3477,7 @@ unflag)
     DELETE FROM experiment_states_to_overrides WHERE override_id IN (SELECT override_id FROM flag_overrides WHERE name='$WR_FLAG' AND account_id=0);
     DELETE FROM flag_overrides WHERE name='$WR_FLAG' AND account_id=0; PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null
   am force-stop com.google.android.gms; cat $W/p.db > $DB && rm -f $DB-wal $DB-shm; rm -rf $W
+  s23off_all   # the overrides are gone, so Play services gets its own newer snapshots back
   wr_live && cp $WR_SNAP $R/wr.pb && pb_drop_flag $R/wr.pb $WR_FLAG && cat $R/wr.pb > $WR_SNAP; rm -f $R/wr.pb
   echo "Play services flag overrides removed"
   ;;
