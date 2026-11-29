@@ -1954,10 +1954,9 @@ payload_fetch() {
     parts=""; ok=1
     for f in $(echo "$PAYLOADS" | awk -v k=$k '$1 == k {print $2}'); do
       sum=$(echo "$PAYLOADS" | awk -v f=$f '$2 == f {print $3}'); z=$V/dl/$f
-      url=$(echo "$PAYLOADS" | awk -v f=$f '$2 == f && NF >= 4 {print $4; exit}')
       if [ "$(sha256sum $z 2>/dev/null | cut -d' ' -f1)" != "$sum" ]; then
         log "$t: downloading $f"
-        rm -f $z; dl "${url:-$PAYLOAD_URL/$f}" $z.part && mv $z.part $z || { rm -f $z.part; log "$t: download failed (no internet?); skipped"; ok=0; break; }
+        rm -f $z; dl "$PAYLOAD_URL/$f" $z.part && mv $z.part $z || { rm -f $z.part; log "$t: download failed (no internet?); skipped"; ok=0; break; }
         [ "$(sha256sum $z | cut -d' ' -f1)" = "$sum" ] || { rm -f $z; log "$t: $f doesn't match its checksum; skipped"; ok=0; break; }
       fi
       parts="$parts $z"
