@@ -53,6 +53,7 @@ jobs:
             device/files/omcdec
             device/files/efstool
             device/files/libC2paDps-shim.so
+            device/files/libsnap_tfl.so
           if-no-files-found: error
 
   module:
