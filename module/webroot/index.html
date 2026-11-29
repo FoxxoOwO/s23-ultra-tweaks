@@ -1021,10 +1021,14 @@ function onBundle(b, on) {
 function rowState(r) {
   const av = r.ids.filter(available);
   if (!av.length) return ["", ""];   // the reason line under it says why
-  const sel = av.filter(i => S.sel.has(i)), act = r.ids.filter(isActive);
+  const sel = av.filter(i => S.sel.has(i)), act = r.ids.filter(isActive), tried = triedOff();
   if (sel.length && act.length) {
-    const missing = sel.filter(i => !isActive(i)).length;
+    const missing = sel.filter(i => !isActive(i) && !(i in tried)).length;
     return missing ? ["pending", missing + " more turn on when you apply"] : ["on", "On"];
+  }
+  if (sel.length && sel.every(i => i in tried)) {
+    const why = tried[sel[0]];
+    return ["unavail", "Didn't turn on at the last apply" + (why ? ": " + why : "")];
   }
   if (sel.length) return ["pending", "Turns on when you apply"];
   if (act.length) {
@@ -1170,12 +1174,23 @@ function selectedIds() { return IDS.filter(i => S.sel.has(i)); }
 // On, never picked, and one an apply only undoes after the module turned it on (it stays until un-picked):
 // it is on by other means (Samsung News installed by hand, say), and an apply leaves it alone.
 function notOurs(r, saved) { const t = TWEAK[r.ids[0]]; return !r.bundle && t.persist === "unpick" && !(saved || savedPicks(S.probe)).includes(r.id); }
+// Picked, and the last apply (finished) couldn't turn it on: { id: why }. Nothing changed since, so an Apply
+// would only try it again: it isn't counted as a change, or every visit offered "Apply 1 change" for a tweak
+// the phone can't take (News in Now Brief where Galaxy Store doesn't offer Samsung News, #80). Apply again
+// still tries it.
+function triedOff() {
+  const lg = S.log; if (!lg || !lg.lines) return {};
+  const st = parseLog(lg.lines); if (st.end !== "done" || !st.on) return {};
+  const saved = savedPicks(S.probe), out = {};
+  for (const id of st.off) if (saved.includes(id) && !isActive(id)) out[id] = whyOff(id, lg.lines, st.on);
+  return out;
+}
 // What Apply changes, by row: rows that turn on (or get more of their tweaks), rows that turn off.
 function changes() {
-  const on = [], off = [], saved = savedPicks(S.probe);
+  const on = [], off = [], saved = savedPicks(S.probe), tried = triedOff();
   for (const r of ROWS) {
     const av = r.ids.filter(available), sel = av.filter(i => S.sel.has(i)), act = r.ids.filter(isActive);
-    if (sel.some(i => !isActive(i))) on.push(r);
+    if (sel.some(i => !isActive(i) && !(i in tried))) on.push(r);
     // on and not picked: a change while an apply turns it off now, or un-saves it for the next boot
     else if (act.length && !sel.length && av.length && !notOurs(r, saved) && (act.some(i => !S.stays.includes(i)) || r.ids.some(i => saved.includes(i)))) off.push(r);
   }
@@ -1200,7 +1215,10 @@ function renderTray() {
   tray.dataset.idle = n ? "false" : "true";
   if (ch.on.length) sent.append(h("div", {}, h("span", { class: "verb-on", text: "Turns on" }), chipList(ch.on)));
   if (ch.off.length) sent.append(h("div", {}, h("span", { class: "verb-off", text: "Turns off" }), chipList(ch.off, "off")));
-  if (!n) sent.append(h("span", { class: "tray-idle-text", text: ids.length ? "Everything you picked is on." : S.saved || IDS.some(isActive) ? "Nothing is picked." : "Pick features above, then apply." }));
+  const tried = Object.keys(triedOff()).filter(i => S.sel.has(i));
+  if (!n) sent.append(h("span", { class: "tray-idle-text", text: !ids.length ? (S.saved || IDS.some(isActive) ? "Nothing is picked." : "Pick features above, then apply.")
+    : tried.length ? "Everything you picked is on, except " + namesOf(tried) + ", which didn't turn on at the last apply (the reason is on its row). Apply again tries it again."
+    : "Everything you picked is on." }));
   if (n) for (const x of planWarnings(ids).items) fx.append(h("li", { text: x }));
   b.disabled = S.busy;
   b.textContent = n ? "Apply " + plural(n, "change") : ids.length ? "Apply again" : "Apply with nothing picked";
@@ -1679,7 +1697,7 @@ async function onAutostart(e) {
 }
 
 function keepState(s) {
-  S.probe = s.probe; S.saved = s.saved; S.stays = s.stays; S.have = s.have;
+  S.probe = s.probe; S.saved = s.saved; S.stays = s.stays; S.have = s.have; S.log = s.log;
   renderHeader(s.probe);
 }
 function renderMain() { renderTweaks(); renderAutostart(); renderOnCount(); renderAlerts(); renderStarter(); }
