@@ -114,7 +114,7 @@ hideksu:c438dd27a76486855d01e74379e13b5d hideksu-c438dd27.tar.gz 0b3f9991d5cb3e4
 camerahdr camerahdr-S918WVLU8GZIF.tar.gz ed4d9be902918d1d014b91d3fd53cec42512f58744a398ec4e0888be04116bcc
 hdr2023 hdr2023-S918WVLU8GZIF.tar.gz 0f31937af2f04e2edcf1a2319298dfb97e3493aea558be6f3e0070fdb9b37eba
 audioeraser audioeraser-S918WVLU8GZIF.tar.gz a11d2868b3d8ba0121554ea2a31bb65256e0c141c6033c4e6ddb4770f4d11704
-fancam fancam-S928BXXS6EZK1-2.tar.gz df485c665978e8f2192fdc15cc6eb76dc908380772d19911971120c9b25240d6 https://github.com/dtechterminal/s23-ultra-tweaks/releases/download/payloads-S918WVLU8GZIF/fancam-S928BXXS6EZK1-2.tar.gz
+fancam fancam-S928BXXS6EZK1.tar.gz a3738f045cc3e0a6f1ecff90d07e1a9530168a169b85dc3b493482e8e101bc18
 colortone colortone-S918WVLU8GZIF.tar.gz 4be28f16e3631f1e377ecec9ad2b5b78d1abf8c6a9b971435c7ac12604f75e40
 galaxyai galaxyai-S918WVLU8GZIF.tar.gz 5619aaee7580b985df300dcfca1fadc56bc774f60ebb2af9db975876dfe01c0e
 settingssearch settingssearch-S918WVLU8GZIF.tar.gz bddfa32a08def256b7497730a0e7faecf7b1621655ce0cc85bec423843357042
@@ -1618,12 +1618,25 @@ audioeraser_bind() {
 # HumanDetector.tflite and the five .dlc files are 16-byte placeholders. One 40-byte path in the S24
 # video engine is redirected to the shim. No APK is replaced, no signature check is disabled.
 # The SNAP->TFLite shim itself is built from src/snaptfl by CI and shipped in files/, not in the payload:
-# it dlopens the phone's libtensorflowlite_c.camera.samsung.so and its own person-detector model.
-FAN_LIBS="libcontextanalyzer_jni.media.samsung.so libmcactxanalyzer.so librefr.so libvhlgt.so"
+# it dlopens the phone's libtensorflowlite_c.camera.samsung.so and runs the S23's own HumanDetector.tflite.
+# The rest of the chain is the stock S24 MCA library from the already-published fancam payload: four
+# in-place string patches (each no longer than the original) give a byte-identical copy of the layout
+# the shim expects. No patched third-party library or JNI bind is needed.
+FAN_LIBS="libmediacontextanalyzer.so libauto-reframing-arm64-v8a.so libvideo-highlight-arm64-v8a.so"
 FAN_MCA=/data/local/tmp/mca
 FAN_OLD=/system/lib64/libmediacontextanalyzer.so
 FAN_NEW=/data/local/tmp/mca/libmcactxanalyzer.so
 FAN_HUMAN=/system/etc/style_transfer/db/12-26_PhotoEditor_StyleTransfer_v1.0.0_HumanDetector.tflite
+fancam_patch() {   # <file> <old string> <new string>; all replacements are <= the original length
+  fp=$1; fo=$2; fn=$3
+  off=$(LC_ALL=C grep -abo "$fo" "$fp" | head -1 | cut -d: -f1)
+  [ -n "$off" ] || { log "fancam: '$fo' not found in the library; skipped"; return 1; }
+  printf '%s' "$fn" | dd of="$fp" bs=1 seek=$off conv=notrunc 2>/dev/null
+  # The last replacement is shorter; clear the tail so no old characters survive in the string table.
+  pad=$(( ${#fo} - ${#fn} ))
+  [ "$pad" -gt 0 ] && dd if=/dev/zero of="$fp" bs=1 seek=$((off + ${#fn})) count=$pad conv=notrunc 2>/dev/null
+  return 0   # [ pad -gt 0 ] alone would fail (non-zero) when pad == 0
+}
 fancam_stage() {
   pl_check fancam $FAN_LIBS || return 1
   pl_check audioeraser $VE || { log "fancam: needs the Audio Eraser download for the video engine; skipped"; return 1; }
@@ -1637,7 +1650,13 @@ fancam_stage() {
   has audioeraser || ff_set AUDIO_CONFIG_MULTISOURCE_SEPARATOR '{FastScanning_6, SourceSeparator_4, Version_1.3.0}'
   [ -f $D/files/libsnap_tfl.so ] || { log "fancam: no CI-built libsnap_tfl.so in files/; skipped"; return 1; }
   mkdir -p $FAN_MCA/models $R
-  for f in $FAN_LIBS; do cp -f $PL/fancam/$f $FAN_MCA/ || return 1; done
+  cp -f $PL/fancam/libmediacontextanalyzer.so $FAN_MCA/libmcactxanalyzer.so || return 1
+  fancam_patch $FAN_MCA/libmcactxanalyzer.so 'libvideo-highlight-arm64-v8a.so' '/data/local/tmp/mca/libvhlgt.so' || return 1
+  fancam_patch $FAN_MCA/libmcactxanalyzer.so 'libauto-reframing-arm64-v8a.so' '/data/local/tmp/mca/librefr.so' || return 1
+  fancam_patch $FAN_MCA/libmcactxanalyzer.so '/system/etc/mediacontextanalyzer/' '/data/local/tmp/mca/models///////' || return 1
+  fancam_patch $FAN_MCA/libmcactxanalyzer.so '/system/lib64/libsnap_aidl.snap.samsung.so' '/data/local/tmp/mca/libsnap_tfl.so' || return 1
+  cp -f $PL/fancam/libauto-reframing-arm64-v8a.so $FAN_MCA/librefr.so || return 1
+  cp -f $PL/fancam/libvideo-highlight-arm64-v8a.so $FAN_MCA/libvhlgt.so || return 1
   cp -f $D/files/libsnap_tfl.so $FAN_MCA/ || return 1
   chmod 755 $FAN_MCA $FAN_MCA/models; chmod 644 $FAN_MCA/*.so
   chcon u:object_r:system_file:s0 $FAN_MCA $FAN_MCA/models $FAN_MCA/*.so 2>/dev/null || true
@@ -1654,7 +1673,6 @@ fancam_stage() {
   return 0
 }
 fancam_bind() {
-  bind_file $PL/fancam/libcontextanalyzer_jni.media.samsung.so /system/lib64/libcontextanalyzer_jni.media.samsung.so system_lib_file || true
   # audioeraser_bind already mounted the engine; replace that bind (bind_file skips equal sizes).
   umount /system/lib64/$VE 2>/dev/null || true
   mount -o bind,ro $R/fancam-ve.so /system/lib64/$VE || { log "fancam: couldn't bind the patched video engine"; return 1; }
@@ -2812,8 +2830,8 @@ is_on() {
     vulkan) [ "$(getprop debug.hwui.renderer)" = skiavk ] ;;
     camerahdr) grep -q 'mfhdr.arcsoft.v4' $FF 2>/dev/null && [ -f /system/lib64/liblow_light_hdr.arcsoft.so ] ;;
     audioeraser) [ -f /system/etc/fastScanner.tflite ] ;;
-    fancam) bound /system/lib64/libcontextanalyzer_jni.media.samsung.so && bound /system/lib64/$VE &&
-      grep -aq "$FAN_NEW" /system/lib64/$VE 2>/dev/null && [ -f $FAN_MCA/libsnap_tfl.so ] ;;
+    fancam) bound /system/lib64/$VE && grep -aq "$FAN_NEW" /system/lib64/$VE 2>/dev/null &&
+      [ -f $FAN_MCA/libsnap_tfl.so ] && [ -f $FAN_MCA/libmcactxanalyzer.so ] ;;
     hdr2023) bound /system/lib64/libae_bracket_hdr.arcsoft.so && bound /system/lib64/libhybrid_high_dynamic_range.arcsoft.so ;;
     colortone) sm=$(md5sum $SETTINGS | cut -d' ' -f1); set -- $(ead_row); [ "$sm" = "${3:-none}" ] || [ "$sm" = "$(nh_row | cut -d' ' -f5)" ] ;;
     tenbit) bound $TB_LIB && [ "$(md5 $TB_LIB)" = "$(md5 $V/tenbit.so)" ] ;;
