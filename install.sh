@@ -402,7 +402,7 @@ same_picks() { [ "$(printf '%s\n' $1 | sort -u | tr '\n' ' ')" = "$(printf '%s\n
 # the lock (tweaks.sh's own exit code, printed on the phone because an old adb doesn't pass it on)
 start_apply() {
   local o
-  o=$(sh_ "su -c 'sh $TW start \"$picked\"; echo S23T_RC=\$?.'" 2>&1)
+  o=$(sh_ "su -c 'sh $TW start \"$picked\" full; echo S23T_RC=\$?.'" 2>&1)   # full: every check (tweaks.sh quick_plan)
   case "$o" in *S23T_RC=0.*) return 0 ;; *S23T_RC=3.*) return 3 ;; esac
   die "the phone didn't start the apply: $(printf '%s' "$o" | sed 's/S23T_RC=[0-9]*\.//' | tr '\n' ' ')"
 }

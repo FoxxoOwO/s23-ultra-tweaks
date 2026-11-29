@@ -16,7 +16,7 @@ echo "The screen may go black for ~30 s while Android restarts, and this screen 
 echo "The apply carries on by itself; a notification says how it ended, and the module page shows the result."
 echo
 
-out=$(/system/bin/sh "$MODDIR/tweaks.sh" start "$t" 2>&1); rc=$?
+out=$(/system/bin/sh "$MODDIR/tweaks.sh" start "$t" full 2>&1); rc=$?   # full: every check, as a repair
 case $rc in
   0) ;;
   3) echo "$out"; echo "Following that apply instead:" ;;
