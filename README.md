@@ -2,11 +2,11 @@
 
 Turns on Galaxy S24-and-newer features on a rooted Galaxy S23 Ultra running One UI 9 / Android 17, with no flashing.
 
-The tweaks come in six categories. The module page lets you pick a whole category or single tweaks.
+The tweaks come in six categories. The module page lists them by category with a switch each, in plain words, with a search box and a set of recommended picks for a first visit.
 Each one works on any S23 Ultra on One UI 9 unless it says otherwise.
 
 **What's new** (details in the [changelog](CHANGELOG.md)):
-- **v1.8.17**: new **Now Brief news** (`nowbriefnews`): Now Brief's News card, by installing Samsung's own Samsung News from the Galaxy Store, which Now Brief needs and the S23 lacks. New **Wi-Fi 7 status icon** (`wifi7icon`, pick it by number): a Wi-Fi 7 connection shows Samsung's own Wi-Fi 7 icon in the status bar instead of the Wi-Fi 6 one. AirDrop receives from Apple devices again on Play services 26.45, and keeps Wi-Fi up on 2.4 GHz (PR #62, by giteshraheja; #41, #42). An apply restarts Android only when something it reads has changed, downloads carry on where they stopped, the module page shows which picks really went on, and a notification says when the apply has ended.
+- **v1.8.17**: a **new module page** in plain words, with search, recommended picks for a first visit and a tray that says what Apply will change. new **Now Brief news** (`nowbriefnews`): Now Brief's News card, by installing Samsung's own Samsung News from the Galaxy Store, which Now Brief needs and the S23 lacks. New **Wi-Fi 7 status icon** (`wifi7icon`, pick it by number): a Wi-Fi 7 connection shows Samsung's own Wi-Fi 7 icon in the status bar instead of the Wi-Fi 6 one. AirDrop receives from Apple devices again on Play services 26.45, and keeps Wi-Fi up on 2.4 GHz (PR #62, by giteshraheja; #41, #42). An apply restarts Android only when something it reads has changed, downloads carry on where they stopped, the module page shows which picks really went on, and a notification says when the apply has ended.
 - **v1.8.16**: fixes Charging watts showing as "Not available" right after updating from v1.8.14 (#61).
 - **v1.8.15**: AirDrop works again with Play services 26.45 (it keeps Nearby flags in a newer store) and with KernelSU Next (PR #57, by giteshraheja). **Charging watts** now shows on the S918B's Always On Display with the Galaxy Store's AOD 8.9.67.3, and speaks Turkish or Czech when the phone does (#56, #58).
 - **v1.8.14**: **charging watts** now shows in the charging notification too, as *now / max* for the current charging step with where it drops (*27.1 / 27 W (drops at 80%)*), works with the Galaxy Store's Always On Display 8.9.67.3 (S918W), and supports the S918B (S918BXXUAGZIF, #51, #54).
@@ -82,7 +82,7 @@ Each one works on any S23 Ultra on One UI 9 unless it says otherwise.
 - 🎥 **20 · 4K60 on all lenses in Video**: keeps the 0.6×, 1×, 3× and 10× lens buttons available at UHD 60 fps in standard Video. Stock `camera-feature.xml` marks that resolution `seamless-zoom-support="false"`, so the camera drops to a remosaic crop and the lens buttons disappear; the tweak flips that one attribute in the phone's own file, the same change the camcorder-feature hook makes in the S23 Ultimate LSPosed module. No download; it is a bound copy of the stock file and is gone after a reboot. **Experimental**: reported to lose stabilization at 3× and 10× and to freeze the preview while zooming, since 4K60 has no seamless-zoom map; not part of Camera Tweaks · `uhd60lenses`
   - Works on: any S23 Ultra whose `camera-feature.xml` can be edited (the related feature tags are already true on the supported firmware).
 
-All ten camera tweaks added in this fork — frame-rate unlocks (24 fps, the extra Pro video rates and Slow motion 4K120), flash on the 0.6× ultrawide, white-balance tint, the Video zoom rocker, video softening, AF speed/sensitivity, auto exposure limit, touch focus in Slow motion, USB-C storage and anamorphic desqueeze — are grouped as one **Camera Tweaks** switch in the module page. They stay independent in `tweaks.sh`; all ten were tested individually and validated on an S23 Ultra. The experimental `uhd60lenses` (4K60 on all lenses) is left out of the switch.
+All ten camera tweaks added in this fork — frame-rate unlocks (24 fps, the extra Pro video rates and Slow motion 4K120), flash on the 0.6× ultrawide, white-balance tint, the Video zoom rocker, video softening, AF speed/sensitivity, auto exposure limit, touch focus in Slow motion, USB-C storage and anamorphic desqueeze — are grouped as one **Pro camera extras** switch in the module page (called Camera Tweaks before v1.8.17). They stay independent in `tweaks.sh`; all ten were tested individually and validated on an S23 Ultra. The experimental `uhd60lenses` (4K60 on all lenses) is left out of the switch.
 
 ### 🎨 Display and graphics
 
@@ -156,7 +156,7 @@ You need:
 1. On the phone, download the `s23-ultra-tweaks-v….zip` file from the [latest release](https://github.com/dtechterminal/s23-ultra-tweaks/releases/latest).
 2. Open **KernelSU** → **Modules** → **Install** and pick the zip. It checks that this is an S23 Ultra and whether the AirDrop files match your firmware.
 3. **Reboot.** DFRoot roots the phone by itself during boot and KernelSU activates the module.
-4. Open **KernelSU** → **Modules** → **S23 Ultra Tweaks** → the page icon. Tick the tweaks you want, switch on **Apply at every boot** if you like, and tap **Apply**.
+4. Open **KernelSU** → **Modules** → **S23 Ultra Tweaks** → the page icon. Switch on the features you want and tap **Apply**. To have them come back after every reboot, open **More options** and switch on **Turn features back on after a restart**.
 
 The page greys out tweaks your phone can't take and says why. During the apply, Wi-Fi drops for ~30 s (AirDrop and Wi-Fi 7; if you had Wi-Fi off, it's off again afterwards), and the screen goes black for ~30 s while Android restarts. Android restarts only when something it reads at start has changed, so applying the same picks again in the same boot usually skips it. The page closes during that; a notification says how the apply ended, and the page shows the result when you reopen it: what's on, and why anything isn't. The module's action button (▶) re-applies your saved picks.
 
@@ -164,7 +164,7 @@ To remove it: KernelSU → Modules → S23 Ultra Tweaks → Remove, then reboot.
 
 ### After a reboot
 
-With **Apply at every boot** on, there's nothing to do:
+With **Turn features back on after a restart** on, there's nothing to do:
 
 1. DFRoot roots the phone by itself during boot (its boot receiver runs the same exploit as **LAUNCH ROOT**).
 2. KernelSU then starts the module, which re-applies your saved picks.
@@ -174,11 +174,11 @@ A fail-safe prevents boot loops. If a boot's apply never finished (the phone reb
 
 If DFRoot didn't root the phone at boot (no notification after a few minutes), open DFRoot and tap **LAUNCH ROOT**. The tweaks then apply by themselves.
 
-**Don't want root at every boot?** In DFRoot's settings, turn off **Start at Boot**. The phone then boots stock, with no KernelSU loaded, until you tap **LAUNCH ROOT**. With **Apply at every boot** on, the tweaks apply by themselves a minute after you tap it. So you get root, and the tweaks, only when you ask for them.
+**Don't want root at every boot?** In DFRoot's settings, turn off **Start at Boot**. The phone then boots stock, with no KernelSU loaded, until you tap **LAUNCH ROOT**. With **Turn features back on after a restart** on, the tweaks apply by themselves a minute after you tap it. So you get root, and the tweaks, only when you ask for them.
 
-Without **Apply at every boot**, tap the module's action button (▶) after each reboot to re-apply your saved picks.
+Without **Turn features back on after a restart**, tap the module's action button (▶) after each reboot to re-apply your saved picks.
 
-To turn it off later, switch off **Apply at every boot** on the module page, or:
+To turn it off later, switch off **Turn features back on after a restart** (module page → More options), or:
 
 ```sh
 adb shell su -c "sh /data/adb/modules/s23_ultra_tweaks/tweaks.sh autostart off"
@@ -215,7 +215,7 @@ A watchdog script also runs. If the Wi-Fi firmware ever crashes, it saves the ke
 
 ## 🐞 Reporting a problem
 
-Module page → Status → **Make a bug report**. It saves one text file in Download and offers to copy its first part
+Module page → **Make a bug report** (under "Something not working?"). It saves one text file in Download and offers to copy its first part
 (everything before the recorded log, small enough for an issue). Attach the file in a
 [new issue](https://github.com/dtechterminal/s23-ultra-tweaks/issues) (or paste the copied part and attach the file
 for the rest), with what you expected and what happened. Without the module page:
@@ -225,7 +225,7 @@ for the rest), with what you expected and what happened. Without the module page
 adb shell su -c "sh /data/adb/modules/s23_ultra_tweaks/tweaks.sh report"
 ```
 
-**Something doesn't work?** Right after it fails (within an hour or so), open the module page → Status → **Make a bug report** and attach the file to your issue. The module keeps a log of the last hour or more: AirDrop, Quick Share and Nearby lines, Wi-Fi and Samsung Wallet warnings, crashes, and the kernel's Wi-Fi lines. So the report already shows what happened, including how far the last AirDrop share got. Personal data is masked. The recorder runs from boot when you have saved picks; to turn it off, `adb shell su -c touch /data/adb/s23tweaks/no-recorder` (delete the file to turn it back on). The report then has no recorded log.
+**Something doesn't work?** Right after it fails (within an hour or so), open the module page → **Make a bug report** and attach the file to your issue. The module keeps a log of the last hour or more: AirDrop, Quick Share and Nearby lines, Wi-Fi and Samsung Wallet warnings, crashes, and the kernel's Wi-Fi lines. So the report already shows what happened, including how far the last AirDrop share got. Personal data is masked. The recorder runs from boot when you have saved picks; to turn it off, `adb shell su -c touch /data/adb/s23tweaks/no-recorder` (delete the file to turn it back on). The report then has no recorded log.
 
 **AirDrop doesn't find the Apple device or doesn't send?** The bug report is enough. Status → **Record an AirDrop test** adds a before/after snapshot of one attempt if asked for: it records 90 seconds of logs while you try one share, says which stage the share reached, and saves the log in Download. Without the module page: `adb shell su -c "sh /data/adb/modules/s23_ultra_tweaks/tweaks.sh airdrop-test 90"`, then share within the 90 seconds.
 

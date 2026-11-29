@@ -45,7 +45,7 @@ fi
 picks=$(cat "$V/choices" 2>/dev/null); picks=$(echo $picks)
 if [ -n "$picks" ]; then
   ui_print "- Saved picks kept: $picks"
-  [ -f "$V/autostart" ] && ui_print "- Apply at every boot is on: they re-apply after the reboot"
+  [ -f "$V/autostart" ] && ui_print "- Turn features back on after a restart is on: they re-apply after the reboot"
 fi
 
 ui_print "- Next: reboot, then open KernelSU > Modules > S23 Ultra Tweaks"
