@@ -41,8 +41,10 @@ if [ -f "$OLD_BOOT" ]; then
   rm -f "$OLD_BOOT"
   ui_print "- Removed the computer installer's boot script; the module now does the boot apply"
 fi
-if [ -s "$V/choices" ]; then
-  ui_print "- Saved picks kept: $(cat "$V/choices")"
+# (an apply with nothing picked saves an empty list: nothing to say about it)
+picks=$(cat "$V/choices" 2>/dev/null); picks=$(echo $picks)
+if [ -n "$picks" ]; then
+  ui_print "- Saved picks kept: $picks"
   [ -f "$V/autostart" ] && ui_print "- Apply at every boot is on: they re-apply after the reboot"
 fi
 

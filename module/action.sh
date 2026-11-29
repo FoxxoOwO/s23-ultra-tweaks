@@ -13,7 +13,7 @@ fi
 echo "Applying your saved picks: $t"
 case " $t " in *" airdrop "*|*" wifi7 "*) echo "Wi-Fi drops for ~30 s while the Wi-Fi driver is swapped." ;; esac
 echo "The screen may go black for ~30 s while Android restarts, and this screen will close."
-echo "The apply carries on by itself; the module page shows the result."
+echo "The apply carries on by itself; a notification says how it ended, and the module page shows the result."
 echo
 
 out=$(/system/bin/sh "$MODDIR/tweaks.sh" start "$t" 2>&1); rc=$?

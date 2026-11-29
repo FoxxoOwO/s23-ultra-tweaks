@@ -7,10 +7,13 @@
 #   su -c "sh <this folder>/tweaks.sh start 'airdrop battery'"
 # Commands:
 #   start "<tweaks>"  apply the listed tweaks in the background; follow tweaks.log in the state folder
-#   apply "<tweaks>"  the same in the foreground (what start runs)
-#   probe             one line of JSON: phone, which tweaks it can take and why not, what's active
+#   apply "<tweaks>"  the same in the foreground (what start runs). With no tweaks (or "") both save an empty
+#                     list and apply that: what an apply can undo is undone, what's mounted stays until a reboot
+#   probe             one line of JSON: phone, which tweaks it can take and why not, what's active, and
+#                     which helper daemons should be running and aren't ("dead")
 #   status            print what is active
 #   report            write a bug report (phone, tweaks, logs, crash summaries; no personal data) to Download
+#                     and print its path (nothing, and exit 1, when it couldn't be written)
 #   airdrop-test [S]  record S seconds (default 90) of AirDrop logs while the user tries a share, say which
 #                     stage it reached, and save the log (personal data masked) to Download
 #   unflag            remove the Play services flag overrides that the airdrop tweak adds
@@ -18,9 +21,11 @@
 #                     boot, then KernelSU runs the module's service.sh (module) or a script in
 #                     /data/adb/service.d (install.sh). Both call "boot".
 #   boot              (internal) the automatic apply at boot
+#   applying          (internal) prints 1 while an apply is running, else 0
 #   wifi7page         open Samsung's hidden "Wi-Fi 7 mode" settings page (Wi-Fi Labs)
 #   loop | guard      (internal) keep mosey_server running / reboot cleanly on a Wi-Fi firmware crash
 #   moseyheal         (internal) restart Mosey when its AirDrop network outlives mosey0
+#   recorder          (internal) keep the recent Android and kernel log for the next report
 # Tweaks: airdrop battery features callrec india hotspot6g wifi7 display logvideo vulkan
 #         camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein
 #         callscreen tenbit hideksu weather wideflash
@@ -51,6 +56,13 @@ V=${S23T_STATE:-/data/adb/s23tweaks}         # state: choices, logs, backups, au
 mkdir -p $V; L=$V/tweaks.log; R=$V/run
 [ -f $D/module.prop ] && MODULE=1 || MODULE=0
 APPLY_LOCK=/dev/s23tweaks_apply.lock         # /dev is tmpfs: locks never survive a reboot
+# The apply lock is a directory holding the owner's pid. A lock whose owner is gone (killed apply)
+# counts as free, so a crash can't block every later apply until the next reboot.
+lock_alive() { lp=$(cat $APPLY_LOCK/pid 2>/dev/null); [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; }
+# "applying": 1 while an apply holds the lock, else 0, and nothing more. The module page asks this every second
+# or two while it follows an apply (it used to run a whole probe for the one answer), so it's answered here,
+# before the rest of the script is read.
+[ "$1" = applying ] && { if lock_alive; then echo 1; else echo 0; fi; exit 0; }
 STAYS_TILL_REBOOT="airdrop wifi7 battery india callrec vulkan audioeraser hdr2023 colortone highlights tenbit galaxyai settingssearch hideksu profps"
 TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts wifi7icon nowbriefnews"
 GMS_MIN=261125000                            # Play services 26.11, the first with Mosey support
@@ -184,7 +196,17 @@ HIST=/dev/s23tweaks.history   # every apply's lines since boot (tweaks.log holds
 # someone else's and leave them on (a camera driver restart then found no driver). Applying waits for the reboot.
 REMOVED=/dev/s23tweaks_removed
 REMOVED_MSG="the module was removed earlier in this boot and that install's changes are still mounted; reboot, then apply"
-log() { m="$(cut -d' ' -f1 /proc/uptime) $*"; echo "$m" >> $L; echo "$m" >> $HIST 2>/dev/null; echo "s23tweaks: $*" > /dev/kmsg; sync; }
+# log: one line to the log file, this boot's history and the kernel log. Only the log file is flushed to storage
+# (fsync; a whole sync where the phone has no fsync command or it fails): this used to sync every filesystem at
+# every line, which holds up everything else that writes. What that sync also kept safe is now synced where it
+# matters: the saved picks, a download once it's unpacked, before the Wi-Fi driver swap, before a camera driver
+# restart, after each write of Play services' database, before the framework restart, before the modem write and
+# the modem restart, and when the apply ends (apply_exit).
+log() {
+  read -r lg_up lg_x < /proc/uptime; m="$lg_up $*"
+  echo "$m" >> $L; echo "$m" >> $HIST 2>/dev/null; echo "s23tweaks: $*" > /dev/kmsg
+  fsync $L 2>/dev/null || sync
+}
 fail() { log "FAILED: $*"; exit 1; }
 wait_for() { n=$1; shift; while [ $n -gt 0 ]; do "$@" && return 0; n=$((n-1)); sleep 1; done; return 1; }
 mounted() { mount | grep -q " $1 type $2"; }
@@ -194,17 +216,29 @@ running() { ps -A -o ARGS | grep -q "[t]weaks.sh $1"; }
 # lines in $REC, so a report made after something went wrong already holds what happened: no timed test
 # needed. Root-only files; the report takes filtered, masked lines from them. A busy phone logs ~450 KB a
 # minute at Info; the five UI tags silenced in REC_QUIET are a quarter of that, so 32 MB keeps 1.5 h or so.
+# It starts at boot when there are saved picks, at every apply and at a report. The file $V/no-recorder turns it
+# off: nothing starts it then, and the next apply or report stops one that's running.
 REC=$V/rec
 REC_CONF="4096 7"
 REC_QUIET="View:S SurfaceFlinger:S NotifHistoryProto:S FASModelGlobal:S power_partial_wake_state:S"
+REC_LOCK=/dev/s23tweaks_rec.lock   # holds the running recorder's pid (see "recorder")
+rec_off() { [ -e $V/no-recorder ]; }
+# daemon_kill NAME...: end the helper daemons of those names (loop, moseyheal, recorder...), each with everything
+# in its session (its logcat, dmesg, ip monitor, moseyrun). Only its own session: the guard follows the kernel log
+# too. A daemon is a session leader whose command line is "sh <folder>/tweaks.sh NAME", whichever install's
+# folder it was started from (the cleanup runs from a copy in /dev).
+daemon_kill() {
+  for dk_n in "$@"; do
+    for dk_s in $(pgrep -f "tweaks.sh $dk_n\$"); do
+      [ "$(cut -d' ' -f6 /proc/$dk_s/stat 2>/dev/null)" = $dk_s ] || continue
+      case "$(tr '\0' ' ' 2>/dev/null < /proc/$dk_s/cmdline)" in "sh "*"/tweaks.sh $dk_n ") kill $(pgrep -s $dk_s) 2>/dev/null ;; esac
+    done
+  done
+}
 rec_start() {
+  if rec_off; then running recorder && daemon_kill recorder; return 0; fi
   # a recorder from an older version keeps its old size until stopped; restart it with the current one
-  # (only its own session: the guard runs a dmesg -W of its own)
-  if running recorder && [ "$(cat $REC/conf 2>/dev/null)" != "$REC_CONF" ]; then
-    for s in $(pgrep -f "tweaks.sh recorder\$"); do
-      [ "$(cut -d' ' -f6 /proc/$s/stat 2>/dev/null)" = $s ] && [ "$(tr '\0' ' ' < /proc/$s/cmdline)" = "sh $D/tweaks.sh recorder " ] && kill $(pgrep -s $s)
-    done; sleep 1
-  fi
+  if running recorder && [ "$(cat $REC/conf 2>/dev/null)" != "$REC_CONF" ]; then daemon_kill recorder; sleep 1; fi
   running recorder && return 0
   # exec, so no shell is left waiting on it with the caller's output open (a report read through a pipe
   # would never end)
@@ -216,8 +250,25 @@ has() { case " $TWEAKS " in *" $1 "*) return 0 ;; esac; return 1; }
 unpick() { up_o=""; for up_x in $TWEAKS; do [ "$up_x" = "$1" ] || up_o="$up_o $up_x"; done; TWEAKS="$up_o "; }
 # What an apply puts back however it ends (its EXIT trap; fail exits through here too). hotspot6g_pre sets
 # ro.product_ship to false for the framework restart; an apply that stopped before hotspot6g_post left it so.
+# Then everything the apply wrote goes to storage (log syncs only its own file), and an apply that start handed
+# its lock to (the module page, the action button) says how it ended in a notification: that page closes when the
+# framework restarts, minutes before the apply is through. The apply at boot posts its own (see "boot"). The
+# notification is posted in the background and given 10 s, so a notification service that doesn't answer can't
+# keep the apply, and its lock, from ending.
 apply_exit() {
   [ -n "$H6_SHIP" ] && [ -x /data/adb/ksu/bin/resetprop ] && /data/adb/ksu/bin/resetprop ro.product_ship "$H6_SHIP"
+  sync
+  if [ "${S23T_LOCKED:-0}" = 1 ]; then
+    if [ "${APPLY_END:-}" = done ]; then
+      if [ -z "$picks" ]; then ae_t="Applied with nothing picked."
+      elif [ -n "$off" ]; then ae_t="Applied:${on:- none}. Not on:$off (the module page says why)."
+      else ae_t="Applied:$on"; fi
+    else
+      ae_t=$(grep ' FAILED: ' $L 2>/dev/null | tail -n 1 | sed 's/^[^ ]* FAILED: //')
+      ae_t="Applying the tweaks failed: ${ae_t:-it stopped before the end}. The module page shows the log."
+    fi
+    timeout 10 cmd notification post -S bigtext -t "S23 tweaks" s23tweaks "$ae_t" </dev/null >/dev/null 2>&1 &
+  fi
   rm -rf $APPLY_LOCK
 }
 # cam24fps and slowmo4k120 were folded into profps (they share the same Camera APK patch and
@@ -264,6 +315,35 @@ set_meta() {
 # started from an app, such as a module page, can keep that filter: dmesg dies with SIGSYS and prints
 # nothing); /dev/kmsg is read with plain read() calls
 klog() { ( dmesg ) 2>/dev/null || timeout 1 cat /dev/kmsg 2>/dev/null | sed 's/^[^;]*;//'; }
+# kfollow: the kernel's new lines as they come, for the guard and the recorder. It waits for them (no polling) and
+# doesn't come back while its source works. dmesg -W where dmesg runs; where it can't (a guard started by an apply
+# from the module page keeps the page's filter, see klog), /dev/kmsg (each record is
+# "level,number,microseconds,-;text"; the lines under a record that start with a space are dropped). /dev/kmsg
+# always starts at the oldest record, so "from here on" is a line of this script's own, written to the kernel log
+# first: the records numbered after it are the new ones. When that line can't be written or isn't found (the
+# read up to it is given 5 s) nothing is followed: without it, lines from hours ago would come up as new, and the
+# guard would take an old firmware crash line for one that just happened.
+# kf_pick chooses the source once, before the pipeline kfollow runs in.
+# kf_ended T0 (the uptime, in seconds, when kfollow started), once it's back: back within 10 s means that source
+# doesn't work here. dmesg then gives way to /dev/kmsg, and when that ends at once too, twice in a row, nothing
+# is left (KF_DEAF=1). Each of the two leaves a line in KF_SAY for the caller to log; neither is said twice.
+kf_pick() { if ( dmesg ) >/dev/null 2>&1; then KF_SRC=dmesg; else KF_SRC=kmsg; fi; }
+kfollow() {
+  if [ "${KF_SRC:-dmesg}" = dmesg ]; then dmesg -W 2>/dev/null; return; fi
+  read -r kf_u kf_x < /proc/uptime; kf_m="s23tweaks: following the kernel log from here ($$ $kf_u)"
+  echo "$kf_m" 2>/dev/null > /dev/kmsg || return 1
+  kf_k0=$(timeout 5 cat /dev/kmsg 2>/dev/null | awk -F, -v m="$kf_m" '/^[0-9]/ && index($0, m) { print $2; exit }')
+  case "$kf_k0" in ''|*[!0-9]*) return 1 ;; esac
+  cat /dev/kmsg 2>/dev/null | awk -F, -v k0=$kf_k0 '/^[0-9]/ && $2 + 0 > k0 + 0 { sub(/^[^;]*;/, ""); print; fflush() }'
+}
+kf_ended() {
+  KF_SAY=""
+  [ $(( $(cut -d. -f1 /proc/uptime) - $1 )) -le 10 ] || { KF_QUICK=0; return 0; }
+  if [ "${KF_SRC:-dmesg}" = dmesg ]; then KF_SRC=kmsg; KF_QUICK=0; KF_SAY="dmesg -W ended at once here; following /dev/kmsg instead"; return 0; fi
+  KF_QUICK=$(( ${KF_QUICK:-0} + 1 ))
+  [ $KF_QUICK = 2 ] && [ "${KF_DEAF:-0}" = 0 ] && { KF_DEAF=1; KF_SAY="the kernel log can't be followed from here (neither dmesg -W nor /dev/kmsg works)"; }
+  return 0
+}
 # masks email, MAC addresses, IMEI-length numbers and quoted names (device and contact names in share logs)
 scrub() {
   sed -E -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g' \
@@ -366,10 +446,7 @@ AD_SUM=$V/airdrop-test.summary   # the last airdrop-test's verdict, shown in the
 # what logcat holds: a busy phone fills the main buffer in minutes, so a missing line may just be old
 log_span() { f=$(logcat -d -b main -v epoch 2>/dev/null | awk 'NF > 2 && $1 ~ /^[0-9]+\./ { print int($1); exit }')
   [ -n "$f" ] && echo "$((($(date +%s) - f) / 60)) min" || echo "unknown"; }
-# The apply lock is a directory holding the owner's pid. A lock whose owner is gone (killed apply)
-# counts as free, so a crash can't block every later apply until the next reboot.
-lock_alive() { lp=$(cat $APPLY_LOCK/pid 2>/dev/null); [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; }
-take_lock() {
+take_lock() {   # lock_alive is at the top, with APPLY_LOCK
   if ! mkdir $APPLY_LOCK 2>/dev/null; then
     lock_alive && return 1
     rm -rf $APPLY_LOCK; mkdir $APPLY_LOCK 2>/dev/null || return 1
@@ -421,6 +498,7 @@ wifi_down() {
   # let that settle, and make sure Wi-Fi stays off before the driver is unloaded.
   # The hotspot isn't started again, so Wi-Fi that was off for it isn't switched off again after the swap
   # (WIFI_WAS_OFF): it stays on, which is where Samsung leaves it when a hotspot stops.
+  sync   # the phone can go down in a driver swap: what the apply wrote so far is on storage first
   if [ "$(getprop init.svc.hostapd)" = running ]; then
     cmd wifi stop-softap >/dev/null 2>&1; wait_for 15 hostapd_stopped || log "hotspot did not stop"; sleep 5
     WIFI_WAS_OFF=0
@@ -801,7 +879,7 @@ gms_bcast_flag() {
     PRAGMA wal_checkpoint(TRUNCATE);" | head -1)
   [ "$ok" = ok ] || { log "airdrop: Play services database check failed ($ok); AirDrop receive allowlist not set"; rm -rf $W; return; }
   am force-stop com.google.android.gms
-  cat $W/p.db > $DB && rm -f $DB-wal $DB-shm
+  cat $W/p.db > $DB && rm -f $DB-wal $DB-shm; sync
   # the live snapshot(s): put the entry in now so it applies without waiting for Play services to rebuild them.
   # An existing entry for the flag (the server's stock list) is cut out first: a duplicate name breaks the reader.
   bc_done=0
@@ -880,7 +958,7 @@ mosey_hop_flag() {
     PRAGMA wal_checkpoint(TRUNCATE);" | head -1)
   [ "$ok" = ok ] || { log "airdrop: Play services database check failed ($ok); Wi-Fi channel hopping not set"; rm -rf $W; return; }
   am force-stop com.google.android.gms; am force-stop com.google.android.mosey
-  cat $W/p.db > $DB && rm -f $DB-wal $DB-shm
+  cat $W/p.db > $DB && rm -f $DB-wal $DB-shm; sync
   log "airdrop: Mosey Wi-Fi channel hopping override set in Play services' database (not in effect yet)"
   rm -rf $W
 }
@@ -949,7 +1027,7 @@ wr_set() {   # wr_set on|off
   ok=$($SQ $W/p.db "$sql PRAGMA wal_checkpoint(TRUNCATE);" | head -1)
   [ "$ok" = ok ] || { log "wearretry: Play services database check failed ($ok); not changed"; rm -rf $W; return 1; }
   am force-stop com.google.android.gms
-  cat $W/p.db > $DB && rm -f $DB-wal $DB-shm    # cat keeps the file's owner and SELinux label
+  cat $W/p.db > $DB && rm -f $DB-wal $DB-shm; sync    # cat keeps the file's owner and SELinux label
   # the live config, so it applies now: cut out any entry for the flag, then (on) append a field-5 entry
   # (name, boolean true)
   if [ -f $WR_SNAP ]; then
@@ -1071,7 +1149,7 @@ gms_flags() {
   [ "$ok" = ok ] || { log "airdrop: Play services database check failed ($ok); flags not set"; return; }
   n=$($SQ $W/p.db "select count(*) from flag_overrides where config_package_id=$id and name in ($in_list) and value=1")
   am force-stop com.google.android.gms
-  cat $W/p.db > $DB && rm -f $DB-wal $DB-shm    # cat keeps the file's owner and SELinux label
+  cat $W/p.db > $DB && rm -f $DB-wal $DB-shm; sync    # cat keeps the file's owner and SELinux label
   if [ -f $SNAP ]; then
     cp $SNAP $W/s.pb; pb_ok=1
     for f in $NEARBY_FLAGS; do
@@ -1563,6 +1641,7 @@ TB_SVC=sec-camera-provider
 TB_CAVE="d102c3a9 b9400129 7100053f 54000141 7100095f 54000103 71004d5f 540000c8 91400a69 91018129 5280024b 382a492b 1100054a 2a0a03fc"
 tb_pid() { pidof vendor.samsung.hardware.camera.provider-service_64; }
 tb_restart() {   # stop the camera driver, run "$@" while it's down, start it, wait until it stays up
+  sync   # the patched copies and their .src marks are on storage before the driver goes down
   am force-stop com.sec.android.app.camera
   setprop ctl.stop $TB_SVC; n=50; while [ -n "$(tb_pid)" ] && [ $n -gt 0 ]; do n=$((n-1)); sleep 0.1; done
   "$@"
@@ -2234,6 +2313,7 @@ payload_fetch() {
       chmod 755 $AIR/moseyrun $AIR/sqlite3 $AIR/pbflag
       chcon u:object_r:system_file:s0 $AIR/moseyrun   # its exec into mosey_server's domain needs this label
     fi
+    sync   # the files and their .sha256 mark together: a mark without its files is never downloaded again
     log "$t: files ready"
   done
   # a part is kept to carry on from; one for a download this apply no longer wants would stay for good
@@ -2997,6 +3077,7 @@ d5g_modem_restart() {
   r=""; for x in /sys/class/remoteproc/remoteproc*; do grep -q 'remoteproc-mss' $x/name 2>/dev/null && r=$x; done
   [ -n "$r" ] || { log "dual5g: can't find the modem's remoteproc; reboot the phone to use the new setting"; return 1; }
   log "dual5g: restarting the modem so it reads the new setting (no signal for ~15 s)"
+  sync   # what was written to the modem is on record ($D5G/applied) before it restarts
   echo stop > $r/state 2>/dev/null; sleep 2
   d5g_running() { [ "$(cat $r/state)" = running ]; }
   for i in 1 2 3; do echo start > $r/state 2>/dev/null; wait_for 20 d5g_running && break; done
@@ -3004,6 +3085,7 @@ d5g_modem_restart() {
   wait_for 60 sh -c 'getprop gsm.sim.state | grep -q LOADED'; log "dual5g: modem back up"
 }
 d5g_put() {   # $1 new file, $2 the file it replaces (rollback). Write, read back, compare; roll back on mismatch
+  sync   # the backups of the file this replaces are on storage before the modem's copy changes
   $EFST put "$1" $D5G_F 2>>$L && $EFST get $D5G_F $R/d5g_check.xml 2>>$L && cmp -s "$1" $R/d5g_check.xml && return 0
   log "dual5g: the write didn't verify; putting the previous file back"
   $EFST put "$2" $D5G_F 2>>$L && $EFST get $D5G_F $R/d5g_check.xml 2>>$L && cmp -s "$2" $R/d5g_check.xml &&
@@ -3082,6 +3164,7 @@ dual5g_restore() {   # put the original modem file back
 
 restart_framework() {
   old=$(pidof system_server); log "restarting the Android framework (screen goes black for ~30 s)"
+  sync
   setprop ctl.restart zygote
   n=150; until p=$(pidof system_server) && [ -n "$p" ] && [ "$p" != "$old" ] && pm path android >/dev/null 2>&1; do
     n=$((n-1)); [ $n = 0 ] && fail "framework did not come back"; sleep 1; done
@@ -3225,6 +3308,35 @@ is_on() {
     *) return 1 ;;
   esac
 }
+# dead_daemons: the helper daemons that should be running and aren't, as JSON strings ("loop","guard"); nothing
+# when all is well. One ps listing serves all of them. hidemnt goes with hideksu, and loop, guard and moseyheal
+# with airdrop: wanted while the tweak is among the saved picks and in effect. The recorder is wanted once one
+# has started in this boot (its lock in /dev), unless it's turned off. While an apply runs nothing is
+# reported: it stops and starts them itself.
+dead_daemons() {
+  lock_alive && return 0
+  dd_ps=$(ps -A -o ARGS 2>/dev/null); [ -n "$dd_ps" ] || return 0
+  dd_picks=" $(migrate_choices "$(cat $V/choices 2>/dev/null)") "; dd_o=""
+  dd_miss() { case "$dd_ps" in *"$1"*) ;; *) dd_o="$dd_o${dd_o:+,}\"$2\"" ;; esac; }
+  case "$dd_picks" in *" hideksu "*) hideksu_on && dd_miss "hidemnt daemon" hidemnt ;; esac
+  case "$dd_picks" in *" airdrop "*) is_on airdrop && for dd_n in loop guard moseyheal; do dd_miss "tweaks.sh $dd_n" $dd_n; done ;; esac
+  [ -d $REC_LOCK ] && ! rec_off && dd_miss "tweaks.sh recorder" recorder
+  printf '%s' "$dd_o"
+}
+
+# probe, status and report go by the mounts, and apply makes those in init's mount namespace. A root shell that
+# came from an app (a terminal app, another WebUI host) can sit in that app's namespace, where hideksu's daemon
+# has taken the module's mounts away: every tweak that is a mount would read as off. So these three run in
+# init's namespace: entered once (S23T_NS marks it), and only when it isn't this shell's own and nsenter gets
+# there. Otherwise they run where they are, as before.
+case "$1" in probe|status|report)
+  if [ -z "${S23T_NS:-}" ]; then
+    ns_me=$(readlink /proc/$$/ns/mnt 2>/dev/null); ns_init=$(readlink /proc/1/ns/mnt 2>/dev/null)
+    if [ -n "$ns_me" ] && [ -n "$ns_init" ] && [ "$ns_me" != "$ns_init" ] && ( nsenter -t 1 -m -- true ) >/dev/null 2>&1; then
+      S23T_NS=1; export S23T_NS; exec nsenter -t 1 -m -- sh "$D/${0##*/}" "$@"
+    fi
+  fi ;;
+esac
 
 case "$1" in
 apply)
@@ -3239,8 +3351,18 @@ apply)
   TWEAKS=" $picks "; : > $L
   [ "$picks" = "$2" ] || log "choices: cam24fps and slowmo4k120 are part of profps now; applying profps"
   log "applying:$TWEAKS"
-  for x in $picks; do case " $TWEAK_IDS " in *" $x "*) ;; *) fail "unknown tweak: $x" ;; esac; done
-  echo "$picks" > $V/choices
+  [ -n "$picks" ] || log "nothing picked: what an apply can undo is undone; what's mounted stays until a reboot"
+  # A saved pick this version doesn't have (the module went back to an older version): the apply at boot leaves
+  # it out and takes it off the saved picks. It used to stop there, at every boot, with none of the others
+  # applied. An apply someone starts still stops at it.
+  pk_ok=""
+  for x in $picks; do case " $TWEAK_IDS " in
+    *" $x "*) pk_ok="$pk_ok${pk_ok:+ }$x" ;;
+    *) [ "${S23T_BOOT:-0}" = 1 ] || fail "unknown tweak: $x"
+       log "$x: skipped: this version has no tweak of that name; taken off the saved picks" ;;
+  esac; done
+  picks=$pk_ok; TWEAKS=" $picks "
+  echo "$picks" > $V/choices; sync
   has wifi7 && ! has airdrop && fail "wifi7 needs airdrop (the S24 Wi-Fi driver)"
   phone_facts; keep=""
   log "module $(mod_ver) on $model $build ($csc), Android $(getprop ro.build.version.release), kernel $(uname -r)"
@@ -3420,10 +3542,11 @@ $CF_PROFPS"
   [ -n "$off" ] && log "not on:$off (the reason is in the lines above)"
   touch /dev/s23tweaks_applied   # lets the boot apply know this boot already has them
   log "DONE"
+  APPLY_END=done   # for apply_exit's notification
   ;;
 start)
+  # no tweaks, or "": an empty list is saved and applied (see apply)
   [ "$(id -u)" = 0 ] || { echo "needs root" >&2; exit 1; }
-  [ -n "$2" ] || { echo "usage: tweaks.sh start \"<tweaks>\"" >&2; exit 2; }
   to_root_cgroup
   # take the lock here and hand it to apply, so two quick starts can't both go ahead
   take_lock || { echo "another apply is already running (see $L)" >&2; exit 3; }
@@ -3441,8 +3564,9 @@ probe)
   sim=$(getprop gsm.sim.operator.numeric | cut -d, -f1)   # MCC+MNC of the first SIM; 404/405/406 = India
   printf '{"version":"%s","module":%s,"phone":{"model":"%s","firmware":"%s","csc":"%s","android":"%s","kernel":"%s","gms":%s,"sim":"%s"},' \
     "$ver" "$( [ $MODULE = 1 ] && echo true || echo false)" "$model" "$build" "$csc" "$android" "$kern" "${gms:-0}" "$sim"
-  printf '"picked":"%s","autostart":%s,"applying":%s,"tweaks":[' "$(migrate_choices "$(cat $V/choices 2>/dev/null)")" \
-    "$( [ -f $V/autostart ] && echo true || echo false)" "$( lock_alive && echo true || echo false)"
+  # "dead": the helper daemons that should be running and aren't (dead_daemons), for "a helper isn't running"
+  printf '"picked":"%s","autostart":%s,"applying":%s,"dead":[%s],"tweaks":[' "$(migrate_choices "$(cat $V/choices 2>/dev/null)")" \
+    "$( [ -f $V/autostart ] && echo true || echo false)" "$( lock_alive && echo true || echo false)" "$(dead_daemons)"
   sep=""; for x in $TWEAK_IDS; do printf '%s%s' "$sep" "$(j $x)"; sep=","; done
   printf ']}\n'
   ;;
@@ -3453,6 +3577,7 @@ loop)
   # A try that ends with an error inside 2 s never got mosey_server going (its files are gone, as after the
   # module is removed; or it dies at once). After 30 of those in a row, say so once and try every 5 s, not
   # every second for the rest of the boot. The first 30 stay a second apart: airdrop_post waits 20 s for it.
+  to_root_cgroup   # started by an apply from the module page, don't stay in (and get frozen with) the manager app's group
   L=$V/airdrop.log; q=0; said=0
   while true; do
     t0=$(cut -d. -f1 /proc/uptime); $AIR/moseyrun; rc=$?
@@ -3464,19 +3589,38 @@ loop)
   done
   ;;
 recorder)
+  # One started by a report from the module page sat in the manager app's group, and was frozen or ended with it.
+  to_root_cgroup
+  # One recorder at a time. rec_start looks for one and then starts one, so two callers (the boot and an apply
+  # from the page) could each start their own, both writing the same files. The lock is a folder in /dev (gone
+  # at a reboot) with the recorder's pid; a pid that isn't a running recorder is a dead one's, and the lock is
+  # taken over. Each one writes its pid, waits a second and goes on only if the pid is still its own, so of two
+  # that start together one stays.
+  if ! mkdir $REC_LOCK 2>/dev/null; then
+    rp=$(cat $REC_LOCK/pid 2>/dev/null)
+    [ -n "$rp" ] && [ "$rp" != $$ ] && case "$(tr '\0' ' ' 2>/dev/null < /proc/$rp/cmdline)" in *"tweaks.sh recorder ") exit 0 ;; esac
+  fi
+  echo $$ > $REC_LOCK/pid; sleep 1; [ "$(cat $REC_LOCK/pid 2>/dev/null)" = $$ ] || exit 0
   # logcat rotates its own files (-r KB, -n count). It's restarted if it ever ends; -T 1 then starts at
   # the newest line instead of copying the whole buffer in again.
   mkdir -p $REC; chmod 700 $REC; t=""; echo "$REC_CONF" > $REC/conf; set -- $REC_CONF
   ( while true; do logcat -b main,system,events,crash -v threadtime $t -f $REC/log -r $1 -n $2 '*:I' $REC_QUIET 2>/dev/null; t="-T 1"; sleep 10; done ) &
-  # dmesg -W waits for new kernel lines (no polling); only Wi-Fi/AirDrop ones are kept, trimmed to ~1 MB
+  # kfollow waits for new kernel lines (no polling); only Wi-Fi/AirDrop ones are kept, trimmed to ~1 MB.
+  # The time in front of a line is read once a second at most (rs: the uptime second it was read in; reading the
+  # uptime starts no program), where every line used to start a date of its own.
+  kf_pick
   while true; do
-    dmesg -W 2>/dev/null | grep --line-buffered -iE 'wonder|awdl|llw|wlan|cnss|firmware|mosey' |
+    kf_t=$(cut -d. -f1 /proc/uptime)
+    kfollow | grep --line-buffered -iE 'wonder|awdl|llw|wlan|cnss|firmware|mosey' |
       grep --line-buffered -vE 'Runtime (suspend|resume)|PCI link|MHI state' | {
-        n=0; while IFS= read -r l; do
-          echo "$(date '+%m-%d %H:%M:%S') $l" >> $REC/kernel; n=$((n + 1))
+        n=0; rs=""; while IFS= read -r l; do
+          read -r ru rx < /proc/uptime; ru=${ru%.*}
+          [ "$ru" = "$rs" ] || { rs=$ru; rd=$(date '+%m-%d %H:%M:%S'); }
+          echo "$rd $l" >> $REC/kernel; n=$((n + 1))
           if [ $n -ge 500 ]; then n=0; [ "$(wc -c < $REC/kernel)" -gt 1048576 ] && tail -c 524288 $REC/kernel > $REC/kernel.t && mv $REC/kernel.t $REC/kernel; fi
         done; }
-    sleep 10
+    kf_ended $kf_t; [ -n "$KF_SAY" ] && echo "$(date '+%m-%d %H:%M:%S') recorder: $KF_SAY" >> $REC/kernel
+    sleep 10; [ "${KF_DEAF:-0}" = 1 ] && sleep 50   # nothing here can be followed: one more try a minute
   done
   ;;
 moseyheal)
@@ -3495,6 +3639,7 @@ moseyheal)
   # keep coming, for about 6 s, and then the 3 s wait as before), and the burst gets one look.
   # Its lines go to airdrop.log (and the history the report prints): tweaks.log is the last apply's and ends
   # with that apply's DONE.
+  to_root_cgroup
   L=$V/airdrop.log
   [ -f $L ] && [ "$(wc -c < $L)" -gt 65536 ] && tail -n 200 $L > $L.t && mv $L.t $L
   while true; do
@@ -3523,18 +3668,33 @@ moseyheal)
 guard)
   # If the Wi-Fi firmware ever crashes, the S24 driver's recovery leaks the AirDrop interface and
   # ~50 s later the phone hard-resets. Stop the daemon, keep the log, and reboot cleanly instead.
-  # dmesg -W blocks until the kernel logs something new and prints only new lines, so this waits without
+  # kfollow blocks until the kernel logs something new and prints only new lines, so this waits without
   # using CPU. (Reading the whole kernel log every second instead cost about a third of an idle phone's CPU.)
-  until dmesg -W | grep -q -m1 "Received firmware hang event"; do sleep 5; done   # retry only if dmesg ends
+  # It used dmesg -W itself. A guard started by an apply from the module page can't run dmesg (see klog): its
+  # dmesg -W ended at once, every 5 s, nothing said, and nothing watched for the crash. kfollow reads /dev/kmsg
+  # there. What it has to say about that goes to airdrop.log, like loop's and moseyheal's lines (tweaks.log is
+  # the last apply's).
+  to_root_cgroup
+  GL=$L; L=$V/airdrop.log; kf_pick
+  until kf_t=$(cut -d. -f1 /proc/uptime); kfollow | grep -q -m1 "Received firmware hang event"; do   # retry only if it ends
+    kf_ended $kf_t
+    if [ -n "$KF_SAY" ]; then
+      if [ "${KF_DEAF:-0}" = 1 ]; then log "airdrop: warning: the Wi-Fi crash guard isn't watching: $KF_SAY. A Wi-Fi firmware crash would reset the phone instead of rebooting it cleanly"
+      else log "airdrop: Wi-Fi crash guard: $KF_SAY"; fi
+    fi
+    sleep 5; [ "${KF_DEAF:-0}" = 1 ] && sleep 55   # nothing here can be followed: one more try a minute
+  done
+  L=$GL
   log "Wi-Fi firmware crashed: saving the kernel log and rebooting"
   echo "the Wi-Fi firmware crashed before the last reboot (log saved in $V)" > $V/boot.skip
   ps -A -o PID,ARGS | grep "[t]weaks.sh loop" | while read pid rest; do kill $pid; done
-  pkill mosey_server; sleep 3; dmesg > $V/fwcrash_$(cut -d. -f1 /proc/uptime).txt; sync
+  pkill mosey_server; sleep 3; klog > $V/fwcrash_$(cut -d. -f1 /proc/uptime).txt; sync
   reboot
   ;;
 status)
   [ -e $REMOVED ] && echo "note: $REMOVED_MSG"
   echo "saved choices: $(migrate_choices "$(cat $V/choices 2>/dev/null)"); $(sh $D/tweaks.sh autostart)"
+  dd=$(dead_daemons | tr -d '"' | sed 's/,/, /g'); [ -n "$dd" ] && echo "daemons:  not running: $dd (apply again to start them)"
   echo "airdrop:  modules [$(grep -oE '^(wonder|bwfix) ' /proc/modules | tr -d '\n')]," \
        "Mosey $(bound /system_ext/bin && echo on || echo off), daemon $(running loop && echo running || echo stopped)," \
        "Mosey service $(service check com.google.android.moseyservice.IMoseyService/default | grep -q ': found' && echo registered || echo "not registered")"
@@ -3625,6 +3785,12 @@ cleanup)
   rambler_off && say "rambler: Gboard's flag overrides restored"
   natroam_off && say "natroam: carrier config overrides removed (national roaming shows again after the next reboot)"
   scan_left && say "Wi-Fi scanning setting restored"   # left off by a driver swap the phone went down in
+  # The helpers that work from the folder deleted below: mosey_server's loop (it failed to start it once a second,
+  # then every 5 s, until the reboot), the Mosey watcher and the recorder (logcat started again every 10 s). The
+  # Wi-Fi crash guard and the mount hiding stay: the S24 driver and the mounts are there until the reboot.
+  dk=0; for d in loop moseyheal recorder; do running $d && dk=1; done
+  daemon_kill loop moseyheal recorder; pkill mosey_server
+  [ $dk = 1 ] && say "helper daemons stopped (AirDrop's Mosey daemon and watcher, the log recorder)"
   rm -f /dev/s23tweaks_efstool
   rm -f /data/adb/service.d/s23tweaks.sh
   cd /; rm -rf $V
@@ -3686,7 +3852,9 @@ airdrop-test)
 report)
   # One text file for bug reports: phone and firmware, what each tweak found, the stock values and files
   # it depends on, the last logs and recent crash summaries. Leaves out the serial number, email
-  # addresses, MAC addresses and long numbers (IMEI). Saved in Download; the last line is its path.
+  # addresses, MAC addresses and long numbers (IMEI). Saved in Download; prints its path, and only its path.
+  # When the file couldn't be written it prints nothing there and exits 1.
+  to_root_cgroup   # the recorder started below must not stay in the manager app's group (frozen or ended with it)
   phone_facts; mkdir -p /sdcard/Download
   out=/sdcard/Download/s23-ultra-tweaks-report-$(date +%Y%m%d-%H%M%S).txt
   ver() { dumpsys package $1 2>/dev/null | grep -m1 -oE 'versionName=[^ ]+' | cut -d= -f2; }
@@ -3770,10 +3938,11 @@ report)
       END { for (i = (b > 3 ? b - 2 : 1); i <= b; i++) printf "%s\n", t[i] }' | cut -c1-300
     sec "recorded log (the module's recorder keeps the last hour or more; names in quotes masked)"
     if [ -z "$(rec_files)" ]; then
-      echo "nothing recorded yet: the recorder starts at boot and at every apply (started now; the next report will have it)"
+      if rec_off; then echo "nothing recorded: the recorder is turned off ($V/no-recorder)"
+      else echo "nothing recorded yet: the recorder starts at boot and at every apply (started now; the next report will have it)"; fi
     else
       mkdir -p $R; cat $(rec_files) > $R/rec.log; touch $REC/kernel
-      echo "covers $(awk 'NF > 5 { print $1, substr($2, 1, 8); exit }' $R/rec.log) to $(tail -n 1 $R/rec.log | cut -c1-14), recorder $(running recorder && echo running || echo "not running (started now)")"
+      echo "covers $(awk 'NF > 5 { print $1, substr($2, 1, 8); exit }' $R/rec.log) to $(tail -n 1 $R/rec.log | cut -c1-14), recorder $(running recorder && echo running || { rec_off && echo "turned off ($V/no-recorder)" || echo "not running (started now)"; })"
       ad_verdict $R/rec.log $REC/kernel "" "no share was tried in this time"
       echo "AirDrop in this time: $v"
       echo "  Quick Share screens opened $nui, Quick Share lines $nsl, Mosey app lines $napp, mosey_server lines $nsrv, Mosey app starts $nst, Play services loading Mosey $nreg, incoming AirDrop shares $nin, Nearby restarts $nrs, AirDrop link kernel lines $nk"
@@ -3788,6 +3957,7 @@ report)
     fi
   } 2>&1 | scrub > $out
   rec_start
+  [ -s "$out" ] || { echo "couldn't write the report to $out" >&2; exit 1; }
   echo "$out"
   ;;
 dual5g-restore)
@@ -3811,7 +3981,7 @@ unflag)
     DELETE FROM flag_overrides WHERE name='$BCAST_FLAG' AND account_id=0;
     DELETE FROM experiment_states_to_overrides WHERE override_id IN (SELECT override_id FROM flag_overrides WHERE name='$WR_FLAG' AND account_id=0);
     DELETE FROM flag_overrides WHERE name='$WR_FLAG' AND account_id=0; PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null
-  am force-stop com.google.android.gms; cat $W/p.db > $DB && rm -f $DB-wal $DB-shm; rm -rf $W
+  am force-stop com.google.android.gms; cat $W/p.db > $DB && rm -f $DB-wal $DB-shm; sync; rm -rf $W
   rm -f $GMS_MARK $WR_MARK
   s23off_all   # the overrides are gone, so Play services gets its own newer snapshots back
   wr_live && cp $WR_SNAP $R/wr.pb && pb_drop_flag $R/wr.pb $WR_FLAG && cat $R/wr.pb > $WR_SNAP; rm -f $R/wr.pb
@@ -3841,9 +4011,21 @@ boot)
   B=$V/boot.log
   blog() { echo "$(date '+%F %T') $*" >> $B; }
   note() { cmd notification post -S bigtext -t "S23 tweaks" s23tweaks "$1" >/dev/null 2>&1; }
+  # An earlier computer install's code, left in the state folder with its boot script already gone (the module's
+  # installer removes that): nothing runs from it any more. It goes here, before anything below can leave: it was
+  # deleted only further down, which a module that never had "Apply at every boot" on doesn't reach, and while
+  # it's there removing the module skips the cleanup (uninstall.sh takes that copy for one still in use).
+  # Not while something does run from it (the computer installer used it in this boot, and this is a later call
+  # of the boot script): the next boot takes it then.
+  if [ $MODULE = 1 ] && [ "$D" != "$V" ] && [ -f $V/tweaks.sh ] && [ ! -e /data/adb/service.d/s23tweaks.sh ] &&
+     [ -z "$(pgrep -f "$V/tweaks.sh" 2>/dev/null)" ]; then
+    rm -rf $V/tweaks.sh $V/files $V/airdrop
+  fi
+  # No saved picks: nothing to apply and nothing to record (the recorder used to start at every boot of every
+  # install). With picks it starts whether or not they apply at boot, so a report has what led up to it.
+  t=$(migrate_choices "$(cat $V/choices 2>/dev/null)"); [ -n "$t" ] || exit 0
   rec_start
   [ -f $V/autostart ] || exit 0
-  t=$(migrate_choices "$(cat $V/choices 2>/dev/null)"); [ -n "$t" ] || exit 0
   # KernelSU can run boot scripts more than once per boot (seen with DFRoot's late load): only the
   # first call goes on
   mkdir /dev/s23tweaks_boot.lock 2>/dev/null || exit 0
@@ -3871,7 +4053,8 @@ boot)
   S23T_BOOT=1 sh $D/tweaks.sh apply "$t"; rc=$?
   rm -f $V/boot.pending
   [ $rc = 3 ] && { blog "skipped: an apply was already running"; exit 0; }
-  if grep -q DONE $L; then blog "done"; note "Applied: $t"
+  # (the picks as the apply saved them: it takes one this version doesn't have off the list)
+  if grep -q DONE $L; then blog "done"; t=$(migrate_choices "$(cat $V/choices 2>/dev/null)"); note "Applied: ${t:-nothing (none of the saved picks is in this version)}"
   else f=$(grep FAILED $L | tail -1 | cut -d' ' -f2-); blog "failed: $f"; note "Applying the tweaks failed: $f. Details: $L"; fi
   ;;
 wifi7page)
