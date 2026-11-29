@@ -2121,6 +2121,31 @@ fancam_patch() {   # <file> <old string> <new string>; all replacements are <= t
   [ "$pad" -gt 0 ] && dd if=/dev/zero of="$fp" bs=1 seek=$((off + ${#fn})) count=$pad conv=notrunc 2>/dev/null
   return 0   # [ pad -gt 0 ] alone would fail (non-zero) when pad == 0
 }
+# /data/local/tmp is writable by `shell`, so anyone with adb shell access can rename the staged
+# directory and drop in their own .so, which the video engine would then load. Record a hash of
+# every staged file when we stage it, and refuse to point the engine at them if any changed.
+FAN_HASH=$V/fancam-hashes
+fancam_files() {
+  printf '%s\n' $FAN_MCA/libmcactxanalyzer.so $FAN_MCA/librefr.so $FAN_MCA/libvhlgt.so \
+    $FAN_MCA/libsnap_tfl.so $FAN_MCA/models/Locator.dlc $FAN_MCA/models/Reid.dlc \
+    $FAN_MCA/models/Detection.dlc $FAN_MCA/models/Pose.dlc $FAN_MCA/models/Keyword.dlc \
+    $R/fancam-ve.so
+}
+fancam_save_hashes() {
+  : > $FAN_HASH.new || return 1
+  for f in $(fancam_files); do
+    h=$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1)
+    [ -n "$h" ] || { rm -f $FAN_HASH.new; return 1; }
+    printf '%s  %s\n' "$h" "$f" >> $FAN_HASH.new
+  done
+  mv -f $FAN_HASH.new $FAN_HASH
+}
+fancam_check_hashes() {
+  [ -f $FAN_HASH ] || return 1
+  while read -r h f; do
+    [ -n "$f" ] && [ "$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1)" = "$h" ] || return 1
+  done < $FAN_HASH
+}
 fancam_stage() {
   pl_check fancam $FAN_LIBS || return 1
   pl_check audioeraser $VE || { log "fancam: needs the Audio Eraser download for the video engine; skipped"; return 1; }
@@ -2142,10 +2167,10 @@ fancam_stage() {
   cp -f $PL/fancam/libauto-reframing-arm64-v8a.so $FAN_MCA/librefr.so || return 1
   cp -f $PL/fancam/libvideo-highlight-arm64-v8a.so $FAN_MCA/libvhlgt.so || return 1
   cp -f $D/files/libsnap_tfl.so $FAN_MCA/ || return 1
-  chmod 755 $FAN_MCA $FAN_MCA/models; chmod 644 $FAN_MCA/*.so
+  chmod 755 $FAN_MCA $FAN_MCA/models; chmod 444 $FAN_MCA/*.so
   chcon u:object_r:system_file:s0 $FAN_MCA $FAN_MCA/models $FAN_MCA/*.so 2>/dev/null || true
   for dlc in Locator Reid Detection Pose Keyword; do printf 'SNAPTFL_PLACEHLD' > $FAN_MCA/models/$dlc.dlc; done
-  chmod 644 $FAN_MCA/models/*.dlc
+  chmod 444 $FAN_MCA/models/*.dlc
   chcon u:object_r:system_file:s0 $FAN_MCA/models/*.dlc 2>/dev/null || true
   # Redirect the one path in the working S24 video engine; both strings are 40 bytes.
   cp -f $PL/audioeraser/$VE $R/fancam-ve.so || return 1
@@ -2154,9 +2179,11 @@ fancam_stage() {
   printf '%s' "$FAN_NEW" | dd of=$R/fancam-ve.so bs=1 seek=$off conv=notrunc 2>/dev/null
   grep -aq "$FAN_NEW" $R/fancam-ve.so || { log "fancam: couldn't patch the video engine; skipped"; return 1; }
   chmod 644 $R/fancam-ve.so; chcon u:object_r:system_lib_file:s0 $R/fancam-ve.so 2>/dev/null || true
+  fancam_save_hashes || { log "fancam: couldn't record the staged files' hashes; skipped"; return 1; }
   return 0
 }
 fancam_bind() {
+  fancam_check_hashes || { log "fancam: staged files changed since apply; not binding"; return 1; }
   # audioeraser_bind already mounted the engine; replace that bind (bind_file skips equal sizes).
   umount /system/lib64/$VE 2>/dev/null || true
   mount -o bind,ro $R/fancam-ve.so /system/lib64/$VE || { log "fancam: couldn't bind the patched video engine"; return 1; }
@@ -4237,7 +4264,7 @@ cleanup)
   daemon_kill loop moseyheal recorder; pkill mosey_server
   [ $dk = 1 ] && say "helper daemons stopped (AirDrop's Mosey daemon and watcher, the log recorder)"
   rm -f /dev/s23tweaks_efstool
-  rm -rf $FAN_MCA $R/fancam-ve.so
+  rm -rf $FAN_MCA $R/fancam-ve.so; rm -f $FAN_HASH
   rm -f /data/adb/service.d/s23tweaks.sh
   cd /; rm -rf $V
   say "done; the next reboot removes what's still mounted"
