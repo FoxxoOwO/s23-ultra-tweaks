@@ -413,11 +413,17 @@ scan_back() {   # on again, unless it was off before (anything but a plain 0 tur
   [ "$(cat $WIFI_SCAN_WAS 2>/dev/null)" = 0 ] || cmd wifi set-scan-always-available enabled
   rm -f $WIFI_SCAN_WAS
 }
+# Where no apply follows (a boot that skips its apply, the cleanup): put it back there too. Not while an
+# apply is running: the file may then be that apply's own, with the driver out.
+scan_left() { [ -f $WIFI_SCAN_WAS ] && ! lock_alive && scan_back; }
 wifi_down() {
   # Samsung turns Wi-Fi back on by itself right after a hotspot stops, so stop the hotspot first,
   # let that settle, and make sure Wi-Fi stays off before the driver is unloaded.
+  # The hotspot isn't started again, so Wi-Fi that was off for it isn't switched off again after the swap
+  # (WIFI_WAS_OFF): it stays on, which is where Samsung leaves it when a hotspot stops.
   if [ "$(getprop init.svc.hostapd)" = running ]; then
     cmd wifi stop-softap >/dev/null 2>&1; wait_for 15 hostapd_stopped || log "hotspot did not stop"; sleep 5
+    WIFI_WAS_OFF=0
   fi
   [ -f $WIFI_SCAN_WAS ] || { settings get global wifi_scan_always_enabled > $WIFI_SCAN_WAS 2>/dev/null; sync; }
   cmd wifi set-scan-always-available disabled
@@ -3269,7 +3275,8 @@ apply)
     unpick airdrop; unpick wifi7
   fi
   if has airdrop; then
-    # before the driver swap turns Wi-Fi on: it goes back off after the swap (wifi7_check does it when it runs)
+    # before the driver swap turns Wi-Fi on: it goes back off after the swap (wifi7_check does it when it runs),
+    # unless it was off for a hotspot that the swap stopped (wifi_down)
     if wifi_off; then WIFI_WAS_OFF=1; elif connected; then WIFI_WAS_CONN=1; fi
     has wifi7 && wifi7_bind   # before the driver loads, so it reads the MLO settings
     airdrop_kernel
@@ -3617,6 +3624,7 @@ cleanup)
   nh_off && say "highlights: notification intelligence settings back to stock"
   rambler_off && say "rambler: Gboard's flag overrides restored"
   natroam_off && say "natroam: carrier config overrides removed (national roaming shows again after the next reboot)"
+  scan_left && say "Wi-Fi scanning setting restored"   # left off by a driver swap the phone went down in
   rm -f /dev/s23tweaks_efstool
   rm -f /data/adb/service.d/s23tweaks.sh
   cd /; rm -rf $V
@@ -3854,6 +3862,7 @@ boot)
   [ -f $V/boot.skip ] && why=$(cat $V/boot.skip)
   if [ -n "$why" ]; then
     rm -f $V/boot.pending $V/boot.skip; blog "skipped: $why"
+    scan_left   # Wi-Fi scanning, left off by a driver swap the phone went down in: no apply puts it back at this boot
     note "Tweaks not applied at this boot: $why. Apply them from KernelSU > Modules > S23 Ultra Tweaks (or the installer), or reboot to try again."
     exit 0
   fi
