@@ -11,7 +11,7 @@ CC=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android34-clang | he
 cd "$D"   # the Windows-hosted NDK clang can't resolve /mnt/<drive> style paths
 "$CC" -O2 -fPIC -shared -s -Wall -Wextra -o ../../device/files/libsnap_tfl.so libsnap_tfl.c -static-libstdc++ -ldl -lm -llog
 # .comment names the compiler build, which differs between the NDK's Linux and macOS hosts;
-# dropping it makes the CI build byte-identical to a local one (tools/ci-native.sh).
+# dropping it makes the CI build byte-identical to a local one (tools/ci-build.sh).
 OBJCOPY=$(ls "$(dirname "$CC")"/llvm-objcopy* | head -n 1)
 "$OBJCOPY" --remove-section=.comment ../../device/files/libsnap_tfl.so
 echo "Built device/files/libsnap_tfl.so"
