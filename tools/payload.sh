@@ -48,12 +48,7 @@ for n in $INPUTS; do
   [ "$s" != - ] || die "input $n isn't pinned in payloads/inputs.txt yet"
   c=$CACHE/$s
   if [ "$(sha "$c" 2>/dev/null)" != "$s" ]; then
-    echo "input $n: downloading"
-    got=0
-    for url in $INPUTS_URL ${INPUTS_FALLBACK_URL:-}; do
-      if dl "$url/$s" "$c.part"; then got=1; break; fi
-    done
-    [ "$got" = 1 ] || die "input $n ($s) isn't in the inputs release"
+    echo "input $n: downloading"; dl "$INPUTS_URL/$s" "$c.part" || die "input $n ($s) isn't in the inputs release"
     [ "$(sha "$c.part")" = "$s" ] || { rm -f "$c.part"; die "input $n doesn't match its SHA-256"; }
     mv "$c.part" "$c"
   fi
