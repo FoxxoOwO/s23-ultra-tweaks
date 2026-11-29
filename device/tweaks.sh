@@ -3040,6 +3040,8 @@ KSUJAR=/system/framework/services.jar
 HIDEKSU_JARS="30d17f5d60b0d42585b97a94412f6e12 f4c5966939637df194bb465478234fc3 SM-S918W S918WVLU8GZIF (XAC)
 7dc62286f9f0675f84459943cdc397b6 a5449f73103be635f03fb6fdaf9f7d98 SM-S918B (INS)
 c438dd27a76486855d01e74379e13b5d f4918c7454965788ecc0c9003cbea941 SM-S918U1"
+# services.jar is bound from our tmpfs (hideksu_apply's, or a test build put there by hand)
+hks_ours() { grep -F " $KSUJAR " /proc/self/mountinfo 2>/dev/null | grep -q " - tmpfs s23tweaks_svc "; }
 # the row for the services.jar in place now (stock, or our patched copy bound over it)
 hks_row() { m=$(md5 $KSUJAR); echo "$HIDEKSU_JARS" | awk -v m="$m" '$1 == m || $2 == m'; }
 hideksu_apply() {
@@ -3535,7 +3537,9 @@ why_not() {
     chargewatts|wifi7icon) [ -n "$(cw_row)" ] || cw_ours $SYSUI || echo "this phone's SystemUI (md5 $(md5 $SYSUI)) isn't one a patch was made from, checked by MD5 (so far $(echo "$CW_ROWS" | awk '$1 == "systemui" {print $5}' | tr '\n' ',' | sed 's/,$//; s/,/, /g')'s); tools/chargewatts/build.sh can make one" ;;
     hideksu)
       set -- $(hks_row); m=$(md5 $KSUJAR)
-      [ -n "$1" ] && { [ "$m" = $1 ] || bound $KSUJAR; } ||
+      # Our own bind (an older version's patched jar, or a test build) hides the stock md5; hideksu_apply takes it
+      # off and checks the stock jar under it before binding, as cw_ours does for SystemUI
+      { [ -n "$1" ] && { [ "$m" = $1 ] || bound $KSUJAR; }; } || hks_ours ||
         { echo "this phone's /system/framework/services.jar (md5 $m) isn't one a patch was made from ($(echo "$HIDEKSU_JARS" | cut -d' ' -f3- | tr '\n' ',' | sed 's/,$//; s/,/, /g')); tools/hideksupatch.sh can make one"; return; }
       pkg_has me.weishu.kernelsu || echo "the KernelSU manager (me.weishu.kernelsu) isn't installed, so there's nothing to hide" ;;
     hdr2023) for f in $H23_LIBS; do [ -f /system/lib64/$f ] || { echo "this phone has no /system/lib64/$f to replace"; return; }; done ;;
