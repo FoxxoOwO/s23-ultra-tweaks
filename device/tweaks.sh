@@ -774,11 +774,11 @@ wifi7_check() {
     log "wifi7: Wi-Fi running with the S24 supplicant ($(cmd wifi status | grep -oE 'Wi-Fi standard: [^,]*' | head -1))"
     qk_ok wifi7; return 0
   fi
-  # A quick apply (quick_plan) with Wi-Fi off: the last apply in this boot saw Wi-Fi come up with the S24 supplicant,
+  # A quick apply (quick_plan) with Wi-Fi off: an earlier apply in this boot saw Wi-Fi come up with the S24 supplicant,
   # and the driver, its settings and the supplicant are the same ones still. Wi-Fi isn't switched on to look again,
   # which took up to a minute at every apply.
   if [ $was_off = 1 ] && quick wifi7 && [ "${AK_LOADED:-0}" = 1 ] && [ "${W7_INI_NEW:-0}" != 1 ] && bound $WPAS && bound $INI && wifi_off; then
-    qk_ok wifi7; log "wifi7: Wi-Fi is off; it came up with the S24 supplicant at the last apply in this boot, so it isn't switched on to check again"
+    qk_ok wifi7; log "wifi7: Wi-Fi is off; it came up with the S24 supplicant at an earlier apply in this boot, so it isn't switched on to check again"
     return 0
   fi
   wifi_off && cmd wifi set-wifi-enabled enabled
@@ -860,13 +860,14 @@ airdrop_post() {
   # them and Mosey then runs on its defaults, so put them back, before gms_flags stops Play services.
   ns=0; for f in $(mosey_newstore .s23off); do s23off_back "$f" && ns=$((ns + 1)); done
   [ $ns = 0 ] || { am force-stop com.google.android.mosey; log "airdrop: put back $ns Mosey flag snapshot(s) an earlier version had moved aside"; }
-  # A quick apply (quick_plan) with no framework restart looks at the live config files only, not at the database
-  # that the full check copies and queries: the last apply in this boot checked that, and nothing since has
-  # restarted Play services, which is when it can make its config files again.
-  if quick airdrop && [ $restart = 0 ] && gms_live; then
+  # A quick apply (quick_plan) with no framework restart makes the same check, database and live config files, but
+  # doesn't read the phone's own allowlist out of the core config again (the slow part): it compares the database
+  # with the list the check built at an earlier apply in this boot (QK_ALLOW, kept in the record). Nothing since has
+  # restarted Play services, which is when the core config can bring new entries.
+  if quick airdrop && [ $restart = 0 ] && gms_settled quick; then
     am force-stop com.google.android.gms; GMS_STOPPED=1   # as below: it comes back after Mosey's sharing service was enabled
     qk_ok airdrop
-    log "airdrop: Play services Nearby flags and AirDrop receive allowlist in its live config ($gs_n of $gs_n copies; its database checked at the last apply in this boot); Play services restarted"
+    log "airdrop: Play services Nearby flags and AirDrop receive allowlist already in place ($total of $total overrides, $gs_n of $gs_n live config copies; the allowlist as built at an earlier apply in this boot); Play services restarted"
   elif gms_settled; then
     # Nothing to write. Play services still restarts once: it has to come back after Mosey's sharing service
     # was enabled above, and "apply again" is the advice when a share doesn't reach Mosey.
@@ -1042,7 +1043,7 @@ gms_bcast_flag() {
   else log "airdrop: warning: Play services dropped the AirDrop receive allowlist when it restarted"; fi
   # both writes went through and were still there after Play services restarted: from here on an apply only
   # checks them (gms_settled) until something changes
-  [ $bc_ok = 1 ] && [ "${GF_OK:-0}" = 1 ] && gms_key > $GMS_MARK
+  [ $bc_ok = 1 ] && [ "${GF_OK:-0}" = 1 ] && { gms_key > $GMS_MARK; QK_ALLOW=$hex; }
   rm -rf $W
 }
 
@@ -1220,7 +1221,7 @@ db_copy() {
 }
 gms_key() { echo "${gms:-0} $NEARBY_FLAGS $BCAST_FLAG $BCAST_NEARBY"; }
 # gms_live, gms_settled's first half: Play services' live config files (what Nearby and the broadcast guard read)
-# hold what gms_flags and gms_bcast_flag put there. On its own for a quick apply, which leaves the database alone.
+# hold what gms_flags and gms_bcast_flag put there.
 gms_live() {
   gs_g=/data/data/com.google.android.gms; gs_w=$R/gmsq
   gs_snap=$gs_g/files/phenotype/shared/com.google.android.gms.nearby.pb
@@ -1242,6 +1243,8 @@ gms_live() {
   cmp -s $gs_w/s.pb $gs_snap || { rm -rf $gs_w; return 1; }
   rm -rf $gs_w
 }
+# gms_settled [quick]: quick compares the allowlist row with the list a check built at an earlier apply in this boot
+# (QK_ALLOW, from the quick record) instead of building it again from the core config. A pass keeps it in QK_ALLOW.
 gms_settled() {
   gs_db=/data/data/com.google.android.gms/databases/phenotype.db
   [ -f $GMS_MARK ] && [ "$(cat $GMS_MARK)" = "$(gms_key)" ] || return 1
@@ -1253,7 +1256,8 @@ gms_settled() {
   gs_nid=$($AIR/sqlite3 $gs_w/p.db "select config_package_id from config_packages where name='com.google.android.gms.nearby'" 2>/dev/null)
   gs_cid=$($AIR/sqlite3 $gs_w/p.db "select config_package_id from config_packages where name='com.google.android.gms'" 2>/dev/null)
   [ -n "$gs_nid" ] && [ -n "$gs_cid" ] || { rm -rf $gs_w; return 1; }
-  bcast_build $gs_w/val.bin; [ -n "$hex" ] || { rm -rf $gs_w; return 1; }
+  if [ "${1:-}" = quick ]; then hex=$(qk_get allow); else bcast_build $gs_w/val.bin; fi
+  [ -n "$hex" ] || { rm -rf $gs_w; return 1; }
   nearby_sql $gs_nid
   gs_o=$($AIR/sqlite3 $gs_w/p.db "$sql
     INSERT OR IGNORE INTO experiment_states_to_overrides (experiment_state_id, override_id)
@@ -1264,7 +1268,7 @@ gms_settled() {
     SELECT 'allow', count(*), sum(value = x'$hex' AND type = 5) FROM flag_overrides
       WHERE config_package_id=$gs_cid AND account_id=0 AND name='$BCAST_FLAG';" 2>/dev/null | tr '\n' ' ')
   rm -rf $gs_w
-  [ "$gs_o" = "ok changed|0 nearby|$total allow|1|1 " ]
+  [ "$gs_o" = "ok changed|0 nearby|$total allow|1|1 " ] && QK_ALLOW=$hex
 }
 # Play services only binds Mosey when server-side Nearby flags are on. Add them as local
 # overrides (account 0 = the device) and patch the current flag snapshot so they apply right away.
@@ -2298,18 +2302,18 @@ c2pa_stage() {
   # the firmware's library, not the shim of an earlier apply: bound by us, or the same size. A module update in this
   # boot can bring a shim of another size: the size alone took the old shim for the firmware's library, found the
   # V2 calls in it and left that old shim bound (#79)
-  if ! { covered $C2PA && mnt_roots $C2PA | tail -n 1 | grep -q '/libC2paDps-shim\.so$'; } && ! same_size $C2PA $D/files/libC2paDps-shim.so; then
+  if ! { covered $C2PA && mnt_roots $C2PA | tail -n 1 | grep -qE '/libC2paDps-shim\.so(//deleted)?$'; } && ! same_size $C2PA $D/files/libC2paDps-shim.so; then
     grep -q C2paLib_getVersion $C2PA && { log "galaxyai: this firmware's C2PA library already has the V2 calls; left as is"; return 1; }
     cp $C2PA $C2PA_ORIG || return 1
   fi
   [ -s $C2PA_ORIG ] || return 1
   # Copied only when it isn't the same already. From the second apply of a boot on, this is the file bound over
   # $C2PA: copying it again wrote the bound library afresh (its time changed, which reads as a changed mount in
-  # fw_sig), so every apply with galaxyai restarted the framework. A different one is written over what apps
-  # have loaded, so that is owed before it's touched.
+  # fw_sig), so every apply with galaxyai restarted the framework. A different one goes in as a new file (renamed
+  # over the name): the file that is bound is what apps have loaded, and writing into it changed their code under
+  # them. galaxyai_bind then takes the old one off and binds the new one.
   if ! cmp -s $D/files/libC2paDps-shim.so $C2PA_SHIM; then
-    bound $C2PA && owe "galaxyai: C2PA library"
-    cp $D/files/libC2paDps-shim.so $C2PA_SHIM || return 1
+    cp $D/files/libC2paDps-shim.so $C2PA_SHIM.new && mv -f $C2PA_SHIM.new $C2PA_SHIM || { rm -f $C2PA_SHIM.new; return 1; }
   fi
   stage lib64 $C2PA_ORIG
   c2pa=1
@@ -2318,7 +2322,13 @@ galaxyai_bind() {
   for p in $GAI_APPS; do n=${p#*/}
     bind_file $PL/galaxyai/$n.apk /system/$p/$n.apk system_file && rm -f /data/system/package_cache/*/$n-16-*
   done
-  [ "${c2pa:-0}" = 1 ] && [ -f /system/lib64/${C2PA_ORIG##*/} ] && bind_file $C2PA_SHIM $C2PA system_lib_file
+  if [ "${c2pa:-0}" = 1 ] && [ -f /system/lib64/${C2PA_ORIG##*/} ]; then
+    # a new shim (c2pa_stage): the old one may be bound with the same size, which bind_file would leave on
+    if covered $C2PA && ! cmp -s $C2PA $C2PA_SHIM; then
+      owe "galaxyai: C2PA library"; n=0; while covered $C2PA && [ $n -lt 5 ]; do umount -l $C2PA || break; n=$((n+1)); done
+    fi
+    bind_file $C2PA_SHIM $C2PA system_lib_file
+  fi
   log "galaxyai: S24 Now Brief (Personal Data Intelligence), Creative Studio and Call Assist on"
 }
 # Settings search: the S24's Settings search app (com.android.settings.intelligence, same signature).
@@ -2825,7 +2835,10 @@ nr_ours() { [ -n "$CCF" ] && grep " $CCF " /proc/self/mountinfo 2>/dev/null | ta
 # says which file the edit was made from, "ins" (india's, $R/ccf_ins.json) or "stock". Taking ours off then puts
 # india's back.
 nr_drop() {
-  owe "nronly: carrier features"; n=0; while nr_ours && [ $n -lt 5 ]; do umount $CCF; n=$((n+1)); done
+  # lazily, as settings_off does: the Phone app can have the file open
+  owe "nronly: carrier features"; n=0; while nr_ours && [ $n -lt 5 ]; do umount -l $CCF || break; n=$((n+1)); done
+  # still on: the record of what it was made from stays, for the next apply
+  nr_ours && { log "nronly: warning: couldn't take its carrier features off $CCF; a reboot does"; return 1; }
   if [ $n -gt 0 ] && [ "$(cat $R/$CCF_NR.base 2>/dev/null)" = ins ] && ! bound $CCF && [ -s $R/ccf_ins.json ]; then
     mount --bind $R/ccf_ins.json $CCF || log "nronly: couldn't put india's carrier features back on $CCF; a reboot or applying india again does"
   fi
@@ -2843,7 +2856,7 @@ nronly_apply() {
     set -- $(mnt_roots $CCF); nr_b=$(cat $R/$CCF_NR.base 2>/dev/null)
     if [ $# = 1 ] && [ "$nr_b" = ins ] && [ -s $R/ccf_ins.json ]; then nr_keep=1; nr_src=$R/ccf_ins.json; nr_base=ins
     elif [ $# = 1 ] && [ "$nr_b" != ins ] && keep_stock $CCF customer_carrier_feature.json; then nr_keep=1; nr_src=$STOCK
-    else nr_drop; fi
+    else nr_drop || return 1; fi
   fi
   if [ $nr_keep = 0 ] && bound $CCF; then
     # what shows is india's bind (ours goes in its place) or one we can't tell (ours goes on top, as before)
@@ -2885,7 +2898,7 @@ nronly_apply() {
       rm -f $R/ccf_nr.dec $R/ccf_nr.txt
       log "nronly: 'LTE only' and '5G only' already in Network mode for both SIMs (Settings > Connections > Mobile networks > Network mode)"; return 0
     fi
-    nr_drop
+    nr_drop || { rm -f $R/ccf_nr.dec $R/ccf_nr.txt; return 1; }
   fi
   $OMCDEC -e $R/ccf_nr.txt > $R/$CCF_NR.new 2>>$L && $OMCDEC $R/$CCF_NR.new 2>/dev/null | cmp -s - $R/ccf_nr.txt ||
     { log "nronly: encoding the edited carrier features failed; skipped"; rm -f $R/$CCF_NR.new $R/ccf_nr.dec $R/ccf_nr.txt; return 1; }
@@ -2893,7 +2906,11 @@ nronly_apply() {
   chmod 644 $R/$CCF_NR; chcon u:object_r:vendor_configs_file:s0 $R/$CCF_NR
   owe "nronly: carrier features"
   # made from india's file: in place of india's bind, not on top of it
-  if [ $nr_base = ins ]; then n=0; while covered $CCF && [ $n -lt 5 ]; do umount $CCF || break; n=$((n+1)); done; fi
+  # lazily, as settings_off does. Never on top of a bind that wouldn't come off: the kernel copies it onto india's file
+  if [ $nr_base = ins ]; then
+    n=0; while covered $CCF && [ $n -lt 5 ]; do umount -l $CCF || break; n=$((n+1)); done
+    covered $CCF && { log "nronly: couldn't take india's carrier features off $CCF to put the edit in their place; skipped (a reboot clears it)"; return 1; }
+  fi
   mount --bind $R/$CCF_NR $CCF || {
     [ $nr_base = ins ] && ! bound $CCF && mount --bind $R/ccf_ins.json $CCF
     log "nronly: couldn't bind $CCF"; return 1; }
@@ -2902,7 +2919,7 @@ nronly_apply() {
 }
 nronly_off() {
   nr_ours || return 1
-  nr_drop
+  nr_drop || return 1
   log "nronly: not picked; Network mode is back to Samsung's list"
 }
 
@@ -3669,10 +3686,10 @@ why_not() {
 # is_on TWEAK: is it in effect right now?
 # ---------- quick apply ----------
 # Every apply makes the phone match all the picks, and each step checks its part live. A few of those checks are
-# slow: AirDrop's Play services files and database, Wi-Fi switched on just to see which supplicant runs, the modem
-# file dual5g reads, wearretry's Play services database. They used to run again when only another tweak changed.
-# A quick apply skips them for a tweak that is unchanged since the last apply of this boot that finished, and
-# passed them then. Everything else runs as in any apply: every mount, every undo, the shared files built again
+# slow: reading AirDrop's allowlist out of Play services' core config, Wi-Fi switched on just to see which supplicant
+# runs, the modem file dual5g reads. They used to run again when only another tweak changed. A quick apply skips
+# them for a tweak that is unchanged since the last apply of this boot that finished, and passed its checks then
+# (that apply may itself have been a quick one: the skipped part then ran at an earlier apply). Everything else runs as in any apply: every mount, every undo, the shared files built again
 # and compared, the framework restart decided the same way. Each skip still looks at what it can see cheaply,
 # and makes the full check when that isn't right.
 # The apply is full (quick_plan keeps nothing) at boot, when asked for ("start <tweaks> full": Apply again on the
@@ -3681,8 +3698,8 @@ why_not() {
 # The record ($QK) is in /dev, so a reboot clears it; every apply deletes it first and writes it again only at its
 # end, so an apply that stopped leaves none.
 QK=/dev/s23tweaks_quick
-QGATED="airdrop wifi7 wearretry dual5g"   # the tweaks whose slow checks a quick apply can skip
-QDEPS="wifi7:airdrop wearretry:airdrop"   # tweak:what it builds on (a change to the second checks the first again)
+QGATED="airdrop wifi7 dual5g"   # the tweaks whose slow checks a quick apply can skip
+QDEPS="wifi7:airdrop"   # tweak:what it builds on (a change to the second checks the first again)
 qk_key() { echo "$(mod_ver) $(md5 $D/tweaks.sh)"; }
 qk_in() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }   # qk_in WORD "LIST"
 qk_get() { echo "$QK_PREV" | sed -n "s/^$1 //p"; }                 # a line of the last apply's record
@@ -3697,7 +3714,7 @@ quick_plan() {   # sets QKEEP; needs picks, TWEAKS (has), gms, QK_PREV, QK_HIST,
   for qp_x in $picks $qp_last; do qk_in $qp_x "$picks" && qk_in $qp_x "$qp_last" || qp_add $qp_x; done
   [ -n "$qp_chg" ] || return 0   # the same picks: Apply again, which checks everything
   for qp_x in ${PF_NEW:-}; do qp_add $qp_x; done   # downloaded again in this apply
-  [ "$(qk_get gms)" = "${gms:-0}" ] || { qp_add airdrop; qp_add wearretry; }   # Play services was updated
+  [ "$(qk_get gms)" = "${gms:-0}" ] || qp_add airdrop   # Play services was updated
   for qp_x in $QDEPS; do qk_in ${qp_x#*:} "$qp_chg" && qp_add ${qp_x%%:*}; done
   qp_ok=$(qk_get ok)
   for qp_x in $QGATED; do has $qp_x && qk_in $qp_x "$qp_ok" && ! qk_in $qp_x "$qp_chg" && QKEEP="$QKEEP $qp_x"; done
@@ -3706,7 +3723,7 @@ quick_plan() {   # sets QKEEP; needs picks, TWEAKS (has), gms, QK_PREV, QK_HIST,
 }
 qk_save() {   # at the end of an apply that finished: what the next one compares with
   qs_ok=""; for qp_x in ${QOK:-}; do qk_in $qp_x "$on" && ! qk_in $qp_x "$qs_ok" && qs_ok="$qs_ok $qp_x"; done
-  { echo "key $(qk_key)"; echo "hist $rk_n"; echo "gms ${gms:-0}"; echo "picks $picks"; echo "ok$qs_ok"; } > $QK.new 2>/dev/null &&
+  { echo "key $(qk_key)"; echo "hist $rk_n"; echo "gms ${gms:-0}"; echo "picks $picks"; echo "ok$qs_ok"; echo "allow ${QK_ALLOW:-}"; } > $QK.new 2>/dev/null &&
     mv -f $QK.new $QK
 }
 is_on() {
@@ -4023,19 +4040,16 @@ $CF_PROFPS"
   elif wx_stub; then pm uninstall $WX_PKG >/dev/null 2>&1 && log "weather: not picked; AI Core stub uninstalled"; fi
   if has dual5g; then
     if quick dual5g && d5g_same; then qk_ok dual5g
-      log "dual5g: on; the modem already allows 5G on both SIMs for $(echo $d5g_m | sed 's/[0-9][0-9]*/&-*/g') (its file read at the last apply in this boot)"
+      log "dual5g: on; the modem already allows 5G on both SIMs for $(echo $d5g_m | sed 's/[0-9][0-9]*/&-*/g') (its file read at an earlier apply in this boot)"
     else dual5g_apply && qk_ok dual5g; fi
   elif [ -f $D5G/applied ]; then log "dual5g: not picked; putting the original modem file back"; dual5g_restore; fi
   # airdrop_post is the one step left that can stop the apply (fail), so the patched SystemUI is checked before
   # it: stopped without the check it would stay bound unmarked, and every later apply would restart it again
   has airdrop && { cw_settle; airdrop_post; }
   if has wearretry; then
-    # quick: its flag is still in Play services' live config and its mark is this Play services version's. Not
-    # when the framework restarted: Play services restarted with it and could have made its config again
-    if quick wearretry && [ $restart = 0 ] && [ "$(cat $WR_MARK 2>/dev/null)" = "$(wr_key)" ] && wr_snap_ok; then
-      [ "${GMS_STOPPED:-0}" = 1 ] || { am force-stop com.google.android.gms; GMS_STOPPED=1; }   # as wr_set does when it writes nothing
-      qk_ok wearretry; log "wearretry: on (Play services' database checked at the last apply in this boot)"
-    elif wr_set on; then qk_ok wearretry
+    # no quick path: wr_set's own check (wr_settled: the live config and a copy of the database) is cheap, and only the
+    # database shows a new experiment state that our override isn't linked from yet
+    if wr_set on; then
       log "wearretry: on; Play services no longer retries the watch while it's away (untested: if the watch stops reconnecting, unpick this)"
     fi
   elif wr_live; then wr_set off && log "wearretry: not picked; Play services' own watch retry setting is back"; fi
