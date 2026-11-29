@@ -71,14 +71,17 @@ GMS_MIN=261125000                            # Play services 26.11, the first wi
 # mac80211, ipa) has the same code and symbol CRCs as S918WVLU8GZIF, which the modules are built on.
 AIRDROP_KBASE=5.15.197-android13-8-34343818-ab
 AIRDROP_FW="S918WVLU8GZIF S918BXXUAGZIF S918U1UEU8GZIF S918USQU8GZIF S918NKSU8GZIF S9180ZHU8GZIF"
-kernel_stock() { for f in $AIRDROP_FW; do [ "$(uname -r)" = "$AIRDROP_KBASE$f" ] && return 0; done; return 1; }
+# KREL: the kernel release, read once (a probe asked uname up to a dozen times). Cleared first: a variable of that
+# name in the caller's environment must not stand in for it.
+KREL=""; PDA=""   # PDA: the firmware name (ro.build.PDA), set by phone_facts
+kernel_stock() { : "${KREL:=$(uname -r)}"; for f in $AIRDROP_FW; do [ "$KREL" = "$AIRDROP_KBASE$f" ] && return 0; done; return 1; }
 # Opt-in for custom kernels (issue #10): with the file $V/allow-any-kernel, a 5.15 android13 kernel on one
 # of the supported firmwares is let through. The kernel itself still refuses the modules if any symbol CRC
 # differs (CONFIG_MODVERSIONS), and airdrop_kernel then puts the stock Wi-Fi driver back.
 kernel_override() {
   [ -f $V/allow-any-kernel ] || return 1
-  case "$(uname -r)" in 5.15.*-android13-*) ;; *) return 1 ;; esac
-  case " $AIRDROP_FW " in *" $(getprop ro.build.PDA) "*) return 0 ;; esac; return 1
+  : "${KREL:=$(uname -r)}"; case "$KREL" in 5.15.*-android13-*) ;; *) return 1 ;; esac
+  case " $AIRDROP_FW " in *" ${PDA:-$(getprop ro.build.PDA)} "*) return 0 ;; esac; return 1
 }
 kernel_supported() { kernel_stock || kernel_override; }
 # A custom kernel that ships its own Wi-Fi stack (cfg80211.ko built for that kernel, not the stock GKI one)
@@ -134,7 +137,7 @@ SETTINGS=/system/priv-app/SecSettings/SecSettings.apk
 # (tools/eadpatch.py makes the patch and prints both for another firmware's APK)
 SETTINGS_EAD="S918WVLU8GZIF 5b8afa24f17e090d57380b8ebbd3dcee f499f2e574a47eca0414f470e1ae20e8
 S918BXXUAGZIF 5b20b1a68f94d01bba5a776e15ffdc30 de6d142d238849198810dfe70fada8dd"
-ead_row() { echo "$SETTINGS_EAD" | awk -v b="$(getprop ro.build.PDA)" '$1 == b'; }
+ead_row() { echo "$SETTINGS_EAD" | awk -v b="${PDA:-$(getprop ro.build.PDA)}" '$1 == b'; }
 ead_builds() { echo "$SETTINGS_EAD" | awk '{print $1}' | tr '\n' ' ' | sed 's/ $//; s/ / or /g'; }
 # Patch files hold "<byte offset> <octal value>" lines and are LF in the repo; a CRLF checkout
 # would hand read() a trailing CR, so the loops strip it.
@@ -145,7 +148,7 @@ ead_builds() { echo "$SETTINGS_EAD" | awk '{print $1}' | tr '\n' ' ' | sed 's/ $
 # firmware, stock md5, md5 with files/SecSettings-nh-<firmware>.patch, md5 with the colortone patch,
 # md5 with both (tools/nhpatch.py makes them)
 SETTINGS_NH="S918BXXUAGZIF 5b20b1a68f94d01bba5a776e15ffdc30 9d87d879ce01bd65c98cd7dfcf1063ab de6d142d238849198810dfe70fada8dd 854ca78b2a6c9cd2020d1326a0c5a13a"
-nh_row() { echo "$SETTINGS_NH" | awk -v b="$(getprop ro.build.PDA)" '$1 == b'; }
+nh_row() { echo "$SETTINGS_NH" | awk -v b="${PDA:-$(getprop ro.build.PDA)}" '$1 == b'; }
 nh_builds() { echo "$SETTINGS_NH" | awk '{print $1}' | tr '\n' ' ' | sed 's/ $//; s/ / or /g'; }
 CAM_APK=/system/priv-app/SamsungCamera/SamsungCamera.apk
 # profps, keyed on the Camera APK itself, not the firmware: md5 of a stock SamsungCamera.apk, md5 once
@@ -196,6 +199,46 @@ HIST=/dev/s23tweaks.history   # every apply's lines since boot (tweaks.log holds
 # someone else's and leave them on (a camera driver restart then found no driver). Applying waits for the reboot.
 REMOVED=/dev/s23tweaks_removed
 REMOVED_MSG="the module was removed earlier in this boot and that install's changes are still mounted; reboot, then apply"
+# The framework restart (the ~30 s black screen) is decided in one place in apply, from one mark, $RST_OWED.
+# Every apply used to restart the framework when a tweak that needs it was picked, changed or not: the steps
+# said "ran", not "changed". Now:
+#  - a step that is about to change something the framework reads only when it starts (a mount in /system,
+#    /system_ext, /product or the carrier folders, a property) calls owe first, before it touches anything;
+#  - a step that finds its file already bound and the same to the byte leaves it alone and owes nothing;
+#  - the mark is a file in /dev (gone at a reboot, like the mounts) and is taken off only once restart_framework
+#    has come back. An apply that stops between a mount and the restart leaves it, so the next apply restarts
+#    although it finds everything in place.
+# What can't be known counts as owed: an apply earlier in this boot that kept no account ($RST_KEPT isn't there,
+# but its "applying:" line or its end mark is: an older version's), a bound file with no copy of the phone's own
+# to compare with (keep_stock), and a change to the mounts in those folders that no step owned up to (fw_sig,
+# taken before the steps and compared after them; $RST_SIG keeps the "before" of an apply that never got to
+# compare). A restart too many costs 30 s; one too few leaves a tweak silently off.
+RST_OWED=/dev/s23tweaks_restart_owed; RST_KEPT=/dev/s23tweaks_restart_kept; RST_SIG=/dev/s23tweaks_restart_sig
+RIL_OWED=/dev/s23tweaks_ril_owed   # the same for the mobile network restart india needs
+VK_SET=/dev/s23tweaks_vulkan       # an apply of this boot set the Vulkan renderer (and owed the restart for it)
+owe() { restart=1; grep -qxF "$1" $RST_OWED 2>/dev/null || echo "$1" >> $RST_OWED; }   # owe "<what changed>"
+# fw_sig: what's mounted where the framework reads its files: each mount's id, device, source and place, and the
+# file at each place (inode, size, time), so a file taken off and another put in its place shows too
+fw_sig() {
+  fs_l=$(awk '$5 ~ /^\/(system|system_ext|product|optics|prism)(\/|$)/ { print $1, $3, $4, $5 }' /proc/self/mountinfo 2>/dev/null)
+  printf '%s\n' "$fs_l"
+  stat -c '%n %i %s %Y' $(printf '%s\n' "$fs_l" | cut -d' ' -f4) 2>/dev/null
+}
+# mnt_roots PATH: where each mount on PATH comes from (mountinfo's "root" column), the bottom one first
+mnt_roots() { awk -v p="$1" '$5 == p { print $4 }' /proc/self/mountinfo 2>/dev/null; }
+# keep_stock PATH NAME: STOCK = a file holding the phone's own PATH, so an edited copy can be made again without
+# first taking off the one that's bound. With nothing bound on PATH it is PATH's copy in this boot's folder
+# (taken again whenever PATH no longer matches it); with something bound it is the copy taken earlier in this
+# boot. Returns 1, STOCK empty, when PATH is bound and there is no copy (an older version bound it, or another
+# module): what's under the bind can't be read, so the caller takes the bind off, as every apply used to, and
+# owes the restart. layers_mount deletes the copies: a new layer can change what shows under a bound file.
+keep_stock() {
+  ly_init; mkdir -p $LY/stock; STOCK=$LY/stock/$2
+  if bound "$1"; then [ -s $STOCK ] && return 0; STOCK=""; return 1; fi
+  cmp -s "$1" $STOCK 2>/dev/null && return 0
+  if cp "$1" $STOCK.new 2>/dev/null && cmp -s "$1" $STOCK.new; then mv -f $STOCK.new $STOCK; return 0; fi
+  rm -f $STOCK.new $STOCK; STOCK=$1   # no copy could be kept: nothing covers the file now, so build from it
+}
 # log: one line to the log file, this boot's history and the kernel log. Only the log file is flushed to storage
 # (fsync; a whole sync where the phone has no fsync command or it fails): this used to sync every filesystem at
 # every line, which holds up everything else that writes. What that sync also kept safe is now synced where it
@@ -209,8 +252,50 @@ log() {
 }
 fail() { log "FAILED: $*"; exit 1; }
 wait_for() { n=$1; shift; while [ $n -gt 0 ]; do "$@" && return 0; n=$((n-1)); sleep 1; done; return 1; }
-mounted() { mount | grep -q " $1 type $2"; }
-bound() { mount | grep -q " $1 "; }
+# mounted DIR TYPE / bound PATH: is something mounted there? One grep of the mount table itself ("mount | grep"
+# started two programs and a pipe for each question, 23 to 29 times a probe). After snap_take (probe and status
+# only) the table is in MNT and a question starts no program at all.
+mounted() {
+  if [ -n "$MNT" ]; then case "$MNT" in *" $1 $2 "*) return 0 ;; esac; return 1; fi
+  grep -qF " $1 $2 " /proc/mounts
+}
+bound() {
+  if [ -n "$MNT" ]; then case "$MNT" in *" $1 "*) return 0 ;; esac; return 1; fi
+  grep -qF " $1 " /proc/mounts
+}
+# probe and status only look, and ask the same things over and over: is this path mounted, is that package
+# installed (a dozen pm and dumpsys calls a probe), do the two files the camera and flag tweaks edit end the way an
+# edit needs (13 greps). snap_take reads the mount table and the package list once and looks at the two files
+# once; bound, mounted, pkg_has, pkg_at, pkg_code, cf_ok and ff_ok then answer from that. Only probe and status
+# call it. An apply never does: it mounts and installs as it goes, so each of its questions is asked afresh (its
+# closing "on:" round has to see the Language Core it installed a minute earlier).
+# The package list is "package:<apk>=<name> versionCode:<number>" lines for user 0, the user "pm path" answers
+# for. A list that doesn't look like that (another pm, or it failed) is dropped, and every question is asked on
+# its own, as before. The variables are cleared here so nothing in the caller's environment can stand in for them.
+MNT=""; PKGS=""; CF_OK=""; FF_OK=""; NL='
+'
+snap_take() {
+  MNT=$(cat /proc/mounts 2>/dev/null)
+  PKGS=$(pm list packages -f --show-versioncode --user 0 2>/dev/null)
+  case "$PKGS" in *"=android versionCode:"[0-9]*) ;; *) PKGS="" ;; esac
+  CF_OK=""; FF_OK=""
+  if cf_ok; then CF_OK=1; else CF_OK=0; fi
+  if ff_ok; then FF_OK=1; else FF_OK=0; fi
+}
+pkg_has() {   # pkg_has PACKAGE: is it installed?
+  if [ -n "$PKGS" ]; then case "$PKGS" in *"=$1 versionCode:"*) return 0 ;; esac; return 1; fi
+  pm path "$1" >/dev/null 2>&1
+}
+pkg_at() {    # pkg_at PACKAGE APK: is it installed with APK as its file (no update of it in /data/app)?
+  if [ -n "$PKGS" ]; then case "$NL$PKGS" in *"${NL}package:$2=$1 versionCode:"*) return 0 ;; esac; return 1; fi
+  pm path "$1" 2>/dev/null | grep -q "^package:$2$"
+}
+pkg_code() {  # pkg_code PACKAGE: its versionCode in the list snap_take read (nothing when it isn't in it)
+  printf '%s\n' "$PKGS" | awk -v p="$1" '{ n = $1; sub(/.*=/, "", n); if (n == p) { sub(/^versionCode:/, "", $2); print $2; exit } }'
+}
+# cf_ok / ff_ok: the file ends the way an edit needs (why_not asks for 13 tweaks)
+cf_ok() { case "$CF_OK" in 1) return 0 ;; 0) return 1 ;; esac; grep -q '</resources>' $CF 2>/dev/null; }
+ff_ok() { case "$FF_OK" in 1) return 0 ;; 0) return 1 ;; esac; grep -q '</SecFloatingFeatureSet>' $FF 2>/dev/null; }
 running() { ps -A -o ARGS | grep -q "[t]weaks.sh $1"; }
 # The recorder keeps the recent Android log (Info and up, 8 files of 4 MB) and the kernel's Wi-Fi/AirDrop
 # lines in $REC, so a report made after something went wrong already holds what happened: no timed test
@@ -686,6 +771,7 @@ connected() { cmd wifi status | grep -q "Supplicant state: COMPLETED"; }
 # ---------- airdrop: Mosey (Google's AirDrop stack from the S24) ----------
 airdrop_overlays() {
   bound /system_ext/bin && { log "airdrop: Mosey already in /system_ext"; return 1; }
+  owe "airdrop: Mosey in /system_ext"
   M=$AIR/mosey; T=/dev/s23tweaks_mosey
   mkdir -p $T; mounted $T tmpfs || mount -t tmpfs -o mode=755 s23tweaks_mosey $T
   mkdir -p $T/bin $T/lib64 $T/priv-app/MoseyApp $T/perm $T/sysconfig $T/vintf
@@ -1194,10 +1280,17 @@ ff_set() { case "$2" in *'&'*|*'
 "; }
 ff_apply() {
   [ -z "$ff_tags" ] && [ -z "$ff_kv" ] && return 1
-  mkdir -p $R; bound $FF && umount $FF       # rebuild from the stock file each time
-  for t in $ff_tags; do grep -q "<SEC_FLOATING_FEATURE_$t>TRUE<" $FF || ff_set $t TRUE; done
+  mkdir -p $R
+  # Made from the phone's own file each time. It used to take the bound copy off to read that file, so every
+  # apply changed the mount and had to restart the framework. With a copy of the phone's file (keep_stock) the
+  # bound one stays on while the new one is made, and stays for good when the two are the same to the byte.
+  if ! keep_stock $FF floating_feature.xml; then
+    owe "feature flags"; umount $FF; keep_stock $FF floating_feature.xml || STOCK=$FF
+  fi
+  ffs=$STOCK
+  for t in $ff_tags; do grep -q "<SEC_FLOATING_FEATURE_$t>TRUE<" $ffs || ff_set $t TRUE; done
   printf '%s' "$ff_kv" > $R/ff.kv
-  o=$(for k in $(cut -d= -f1 $R/ff.kv); do grep -m1 -o "<SEC_FLOATING_FEATURE_$k>[^<]*" $FF | sed 's/<SEC_FLOATING_FEATURE_//; s/>/=/'; done | tr '\n' ' ')
+  o=$(for k in $(cut -d= -f1 $R/ff.kv); do grep -m1 -o "<SEC_FLOATING_FEATURE_$k>[^<]*" $ffs | sed 's/<SEC_FLOATING_FEATURE_//; s/>/=/'; done | tr '\n' ' ')
   [ -n "$o" ] && log "feature flags: stock values $o"
   # replace the values of tags the file has; add the rest before the closing tag
   awk -v kvf=$R/ff.kv '
@@ -1206,19 +1299,25 @@ ff_apply() {
       if (k in val) { $0 = substr($0, 1, RSTART + RLENGTH - 1) val[k] "</SEC_FLOATING_FEATURE_" k ">"; seen[k] = 1 } }
     /<\/SecFloatingFeatureSet>/ { for (i = 1; i <= n; i++) if (!(ord[i] in seen))
       print "    <SEC_FLOATING_FEATURE_" ord[i] ">" val[ord[i]] "</SEC_FLOATING_FEATURE_" ord[i] ">" }
-    { print }' $FF > $R/ff.new
+    { print }' $ffs > $R/ff.new
   grep -q '</SecFloatingFeatureSet>' $R/ff.new || fail "floating_feature edit"
+  ff_what=$(printf '%s' "$ff_kv" | cut -d= -f1 | tr '\n' ' ')
+  if bound $FF && cmp -s $R/ff.new $FF; then
+    rm -f $R/ff.new; log "feature flags already on: $ff_what"; return 0
+  fi
+  owe "feature flags"
+  bound $FF && umount $FF
   mv $R/ff.new $R/floating_feature.xml; chmod 644 $R/floating_feature.xml
   chcon u:object_r:system_file:s0 $R/floating_feature.xml
   mount --bind $R/floating_feature.xml $FF || fail "floating_feature bind mount"
-  log "feature flags on: $(printf '%s' "$ff_kv" | cut -d= -f1 | tr '\n' ' ')"
+  log "feature flags on: $ff_what"
 }
 
 # Camera settings added on top of the phone's own camera-feature.xml (rebuilt from stock each apply):
 #  logvideo: the S24's Log recording in Pro video (the S23's sensor/HAL already records 10-bit
 #            Log). Not SUPPORT_PREVIEW_LUT: the LUT preview is drawn by the S24 camera HAL (its
 #            LogConverter uniplugin); the S23 HAL has none, and the LUT button crashed the camera.
-#  camextras: Super steady's horizontal lock (a third Super steady option; hlock_apply makes it level)
+#  camextras: Super steady's horizontal lock (a third Super steady option; hlock_prep and cam_apply make it level)
 #  wideflash: the flash in Photo and the torch in Video on the 0.6x ultrawide, and Camera Assistant's
 #             matching wide-flash option. Both are switches in camera-feature.xml; no APK or HAL patch.
 #  prowbtint: the Tint slider next to the colour temperature in Pro and Pro video's white balance.
@@ -1274,14 +1373,22 @@ CF_PROFPS='<local name="BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_3840X2160_25FPS" v
 cf_add=""; cf_slowmo_modes=""; cf_seamless_modes=""
 camfeat_apply() {
   [ -n "$cf_add" ] || [ -n "${cf_video_modes:-}" ] || [ -n "${cf_slowmo_modes:-}" ] || [ -n "${cf_seamless_modes:-}" ] || has extstorage || return 1
-  mkdir -p $R; bound $CF && umount $CF
-  grep -q '</resources>' $CF || { log "camera: $CF has no </resources>; camera settings skipped"; return 1; }
-  grep -v '</resources>' $CF > $R/cf.new
+  mkdir -p $R
+  # made from the phone's own file (its copy, keep_stock), with the bound one left on meanwhile: see ff_apply
+  if ! keep_stock $CF camera-feature.xml; then
+    owe "camera settings"; umount $CF; keep_stock $CF camera-feature.xml || STOCK=$CF
+  fi
+  cfs=$STOCK
+  if ! grep -q '</resources>' $cfs; then
+    bound $CF && { owe "camera settings"; umount $CF; }
+    log "camera: $CF has no </resources>; camera settings skipped"; return 1
+  fi
+  grep -v '</resources>' $cfs > $R/cf.new
   # a setting the stock file already has (possibly value="false" on some models) gets our line instead
   printf '%s\n' "$cf_add" | while read -r l; do
     [ -n "$l" ] || continue
     n=$(echo "$l" | sed 's/.*name="\([^"]*\)".*/\1/')
-    o=$(grep -m1 "name=\"$n\"" $CF | sed 's/^ *//'); [ -n "$o" ] && log "camera: stock camera-feature.xml had $o"
+    o=$(grep -m1 "name=\"$n\"" $cfs | sed 's/^ *//'); [ -n "$o" ] && log "camera: stock camera-feature.xml had $o"
     grep -v "name=\"$n\"" $R/cf.new > $R/cf.tmp && mv $R/cf.tmp $R/cf.new
     echo "    $l" >> $R/cf.new
   done
@@ -1347,10 +1454,16 @@ camfeat_apply() {
       mv $R/cf.tmp $R/cf.new
   fi
   echo '</resources>' >> $R/cf.new
+  cf_what="$(printf '%s\n' "$cf_add" | sed -n 's/.*name="\([^"]*\)".*/\1/p' | tr '\n' ' ')${cf_video_modes:-}${cf_seamless_modes:-}$(has extstorage && echo ' external-storage')"
+  if bound $CF && cmp -s $R/cf.new $CF; then
+    rm -f $R/cf.new; log "camera settings already on: $cf_what"; return 0
+  fi
+  owe "camera settings"
+  bound $CF && umount $CF
   mv $R/cf.new $R/camera-feature.xml; chmod 644 $R/camera-feature.xml
   chcon u:object_r:system_file:s0 $R/camera-feature.xml
   mount -o bind,ro $R/camera-feature.xml $CF || fail "camera-feature bind mount"
-  log "camera settings on: $(printf '%s\n' "$cf_add" | sed -n 's/.*name="\([^"]*\)".*/\1/p' | tr '\n' ' ')${cf_video_modes:-}${cf_seamless_modes:-}$(has extstorage && echo ' external-storage')"
+  log "camera settings on: $cf_what"
   am force-stop com.sec.android.app.camera 2>/dev/null   # make the camera re-read the file, as the adb rebuild does
 }
 
@@ -1361,9 +1474,12 @@ camfeat_apply() {
 # either: the LUT "loads" with no data and the video stays flat. Bind the S24's LUTs (S928BXXU6EZJB)
 # over the folder, labelled system_file, which apps can read.
 LV=/data/vendor/LogVideofilters
+loglut_ours() { grep " $LV " /proc/self/mountinfo 2>/dev/null | tail -n 1 | grep -q "/payload/logvideo $LV "; }
 loglut_bind() {
   LS=$PL/logvideo
   [ -d $LS/preloadfilters ] || { log "logvideo: no LUT download; Log recording only"; return 1; }
+  # our own bind from an earlier apply in this boot stays (every apply used to take it off and put it back)
+  loglut_ours && { log "logvideo: S24 LUTs for Gallery's Log color correction already on (Edit > LUT)"; return 0; }
   bound $LV && umount $LV
   [ -d $LV ] || { log "logvideo: $LV doesn't exist; LUTs skipped"; return 1; }
   if [ -s $LV/preloadfilters/SamsungLog_to_Rec709_3DLUT_v1.bcube ] &&
@@ -1372,6 +1488,7 @@ loglut_bind() {
   fi
   chown -R 1000:1000 $LS; chmod 775 $LS $LS/preloadfilters $LS/Thumbnails
   chmod 674 $LS/preloadfilters/* $LS/Thumbnails/*; chcon -R u:object_r:system_file:s0 $LS
+  owe "logvideo: Gallery LUTs"
   mount --bind $LS $LV || { log "logvideo: couldn't bind the LUT folder"; return 1; }
   log "logvideo: S24 LUTs for Gallery's Log color correction (Edit > LUT)"
 }
@@ -1415,7 +1532,7 @@ lv_patch() {
   tb_wr $O $o $(tb_b $o $((FN + 8)))           # back to stp x29, x30, [sp, #0xd0]
   printf 'IsVIULLEnabled 0x%x, cave 0x%x' $FN $K
 }
-logviull_apply() {
+logviull_prep() {   # gets the patched copy ready; cam_apply binds it (CAM_ON) with the camera driver stopped
   [ -f $LV_LIB ] || { log "logvideo: $LV_LIB missing; VIULL Log fix skipped"; return 1; }
   if bound $LV_LIB; then
     [ "$(md5 $LV_LIB)" = "$(md5 $V/logvideo_chi.so)" ] && { log "logvideo: low-light Log fix (VIULL bypass) already on"; return 0; }
@@ -1428,13 +1545,7 @@ logviull_apply() {
     mv $V/logvideo_chi.tmp $V/logvideo_chi.so; echo $s > $V/logvideo_chi.src; log "logvideo: patched CHI override made ($r)"
   fi
   chown 0:0 $V/logvideo_chi.so; chmod 644 $V/logvideo_chi.so; chcon u:object_r:vendor_file:s0 $V/logvideo_chi.so
-  if tb_restart lv_bind && bound $LV_LIB; then
-    log "logvideo: low-light Log fix on (VIULL bypassed when recordingDrMode=5)"
-  else
-    tb_restart lv_unbind
-    log "logvideo: with the CHI patch the camera driver didn't stay up; stock driver back"
-    return 1
-  fi
+  CAM_ON="$CAM_ON lv"
 }
 
 # Director's view (front and back camera at once; the S23 had it in 2023). One UI 9 still ships the
@@ -1544,6 +1655,8 @@ keep_restore() {
 }
 layers_mount() {
   [ -d $T24/new ] || return 1
+  owe "files added to /system"
+  rm -rf $LY/stock   # a layer can change what shows under a bound file: keep_stock takes its copies again
   n=1; while [ -e $T24/L$n ]; do n=$((n+1)); done
   mv $T24/new $T24/L$n; LD=$T24/L$n   # not L: that is the log file
   [ -f $T24/new.binds ] && mv $T24/new.binds $LD.binds
@@ -1571,6 +1684,7 @@ pl_check() {   # pl_check <tweak> <file>...: all present in payload/<tweak>?
 bind_file() {
   same_size "$2" "$1" && return 1
   chmod 644 "$1"; chcon u:object_r:$3:s0 "$1"
+  owe "$2"
   mount -o bind,ro "$1" "$2" || fail "bind $2"
 }
 
@@ -1650,6 +1764,63 @@ tb_restart() {   # stop the camera driver, run "$@" while it's down, start it, w
 }
 tb_unbind() { while bound $TB_LIB; do umount $TB_LIB || return 1; done; }
 tb_bind() { tb_unbind && mount -o bind,ro $V/tenbit.so $TB_LIB; }
+# The three changes to the camera driver's files (lv: logvideo's low-light fix, tb: tenbit, hl: camextras'
+# levelling) each stopped and started the driver for themselves: 10 s each, and as much again for one that failed.
+# Now each gets ready first (logviull_prep, tenbit_prep, hlock_prep: the checks and the patched copy) and puts
+# its name in CAM_ON; apply puts in CAM_OFF those not picked whose bind has to come off. cam_apply then stops
+# the driver once, makes every change, and checks each as before: its file bound, and for tenbit the front
+# cameras offering 10-bit. One that fails its check comes off again with one more restart, the others stay.
+# When the driver doesn't stay up with several binds at once there's no telling which one did it, so they go
+# on one at a time, each on top of those that passed: what the three separate restarts did before.
+CAM_ON=""; CAM_OFF=""
+cam_set() {   # run by tb_restart while the driver is stopped: take off CAM_UNBIND's, bind CAM_BIND's
+  for cs_k in $CAM_UNBIND; do case $cs_k in lv) lv_unbind ;; tb) tb_unbind ;; hl) hl_unbind ;; esac; done
+  for cs_k in $CAM_BIND; do case $cs_k in lv) lv_bind ;; tb) tb_bind ;; hl) hl_bind ;; esac; done
+}
+cam_ok() {    # cam_ok lv|tb|hl: its copy is bound and does its job
+  case $1 in lv) bound $LV_LIB ;; tb) bound $TB_LIB && tb_front10 ;; hl) bound $HL_LIB ;; *) return 1 ;; esac
+}
+cam_say() {   # cam_say lv|tb|hl ok|bad|off|offbad: the line each of them logs for that outcome
+  case $1.$2 in
+    lv.ok) log "logvideo: low-light Log fix on (VIULL bypassed when recordingDrMode=5)" ;;
+    lv.bad) log "logvideo: with the CHI patch the camera driver didn't stay up; stock driver back" ;;
+    lv.off) log "logvideo: not picked; stock VIULL back" ;;
+    lv.offbad) log "logvideo: not picked; took the VIULL fix off, but the camera driver didn't stay up afterwards" ;;
+    tb.ok) log "tenbit: front cameras offer 10-bit HDR (HLG10) video to apps" ;;
+    tb.bad) log "tenbit: with the change the camera driver didn't stay up or the front cameras still lacked 10-bit; stock driver back" ;;
+    hl.ok) log "camextras: Super steady's horizontal lock levels the horizon: $(hl_desc)" ;;
+    hl.bad) log "camextras: with the levelling change the camera driver didn't stay up; stock EIS back, horizontal lock won't level" ;;
+    hl.off) log "camextras: not picked; stock EIS back" ;;
+    hl.offbad) log "camextras: not picked; took the levelling copies off, but the camera driver didn't stay up afterwards" ;;
+  esac
+}
+cam_apply() {
+  [ -n "$CAM_ON$CAM_OFF" ] || return 0
+  CAM_BIND=$CAM_ON; CAM_UNBIND=$CAM_OFF
+  if tb_restart cam_set; then ca_up=1; else ca_up=0; fi
+  ca_bad=""   # those whose bind has to come off again; each says so once a restart has taken it off
+  set -- $CAM_ON
+  if [ $ca_up = 1 ]; then
+    for ca_k in $CAM_ON; do if cam_ok $ca_k; then cam_say $ca_k ok; else ca_bad="$ca_bad $ca_k"; fi; done
+  elif [ $# -ge 2 ]; then
+    log "camera: the camera driver didn't stay up with $# changes at once; trying them one at a time"
+    ca_good=""
+    for ca_k in $CAM_ON; do
+      CAM_BIND=$ca_k; CAM_UNBIND=$CAM_OFF   # this one on; off: every other one that hasn't passed
+      for ca_j in $CAM_ON; do case " $ca_good $ca_k " in *" $ca_j "*) ;; *) CAM_UNBIND="$CAM_UNBIND $ca_j" ;; esac; done
+      if tb_restart cam_set; then ca_up=1; else ca_up=0; fi
+      for ca_j in $ca_bad; do cam_say $ca_j bad; done; ca_bad=""
+      if [ $ca_up = 1 ] && cam_ok $ca_k; then cam_say $ca_k ok; ca_good="$ca_good $ca_k"; else ca_bad=$ca_k; fi
+    done
+  else ca_bad=$CAM_ON; fi
+  if [ -n "$ca_bad" ]; then
+    CAM_BIND=""; CAM_UNBIND=$ca_bad
+    if tb_restart cam_set; then ca_up=1; else ca_up=0; fi
+    for ca_k in $ca_bad; do cam_say $ca_k bad; done
+  fi
+  for ca_k in $CAM_OFF; do if [ $ca_up = 1 ]; then cam_say $ca_k off; else cam_say $ca_k offbad; fi; done
+  CAM_ON=""; CAM_OFF=""
+}
 tb_front10() {   # does a front camera list DYNAMIC_RANGE_TEN_BIT right now?
   dumpsys media.camera | awk '
     function done_cam() { if (front && ten) ok = 1; front = 0; ten = 0 }
@@ -1702,7 +1873,7 @@ tb_patch() {
   tb_wr $O $o $(tb_b $o $((C + 4)))            # back
   printf 'changes at 0x%x 0x%x 0x%x, cave 0x%x' $A $B $C $K
 }
-tenbit_apply() {
+tenbit_prep() {   # gets the patched copy ready; cam_apply binds and checks it
   if bound $TB_LIB; then [ "$(md5 $TB_LIB)" = "$(md5 $V/tenbit.so)" ] && { log "tenbit: already on"; return 0; }
     log "tenbit: something else is bound over $TB_LIB; skipped"; return 1; fi
   tb_front10 && { log "tenbit: the front cameras already offer 10-bit; nothing to do"; return 0; }
@@ -1713,13 +1884,7 @@ tenbit_apply() {
     mv $V/tenbit.tmp $V/tenbit.so; echo $s > $V/tenbit.src; log "tenbit: patched copy made ($r)"
   fi
   chown 0:0 $V/tenbit.so; chmod 644 $V/tenbit.so; chcon u:object_r:vendor_file:s0 $V/tenbit.so
-  if tb_restart tb_bind && bound $TB_LIB && tb_front10; then
-    log "tenbit: front cameras offer 10-bit HDR (HLG10) video to apps"
-  else
-    tb_restart tb_unbind
-    log "tenbit: with the change the camera driver didn't stay up or the front cameras still lacked 10-bit; stock driver back"
-    return 1
-  fi
+  CAM_ON="$CAM_ON tb"
 }
 
 # Super steady's horizontal lock (camextras). Samsung Camera asks for it with Super steady = 2, which the
@@ -1858,7 +2023,7 @@ hl_ours() {
     else ! bound $t && [ "$(cat $V/$n.src 2>/dev/null)" = "$(md5 $t)" ] || return 1; fi
   done
 }
-hlock_apply() {
+hlock_prep() {   # gets the patched copies ready; cam_apply binds and checks them
   [ -f $V/hlock.so ] && hl_ours && { log "camextras: horizontal lock levelling already on"; return 0; }
   for e in $HL_SET; do t=${e%%:*}; n=${e#*:}; n=${n%%:*}
     bound $t || continue
@@ -1880,13 +2045,7 @@ hlock_apply() {
   [ -f $V/hlock.so ] || { log "camextras: horizontal lock shows but won't level"; return 1; }
   for e in $HL_SET; do n=${e#*:}; c=$V/${n%%:*}.so
     [ -f $c ] && { chown 0:0 $c; chmod 644 $c; chcon u:object_r:vendor_file:s0 $c; }; done
-  if tb_restart hl_bind && bound $HL_LIB; then
-    log "camextras: Super steady's horizontal lock levels the horizon: $(hl_desc)"
-  else
-    tb_restart hl_unbind
-    log "camextras: with the levelling change the camera driver didn't stay up; stock EIS back, horizontal lock won't level"
-    return 1
-  fi
+  CAM_ON="$CAM_ON hl"
 }
 hl_desc() {
   echo "recording up to $(bound $HA_LIB && echo 30 || echo 8) degrees, preview $(bound $HL2_LIB && { bound $HA2_LIB && echo "up to 30" || echo "up to 8"; } || echo "not levelled")"
@@ -1933,6 +2092,7 @@ colortone_bind() {
     if [ "$sm" = $NHM ]; then
       # a highlights-only bind from an earlier apply in this boot: drop it and rebuild from stock, so
       # highlights_bind can stack its patch on ours below (the two touch different bytes of the dex)
+      owe "colortone: Settings"
       umount $SETTINGS 2>/dev/null
       sm=$(md5 $SETTINGS)
     fi
@@ -1948,6 +2108,7 @@ colortone_bind() {
       mv $P.new $P
     fi
     set_meta $P 644 u:object_r:system_file:s0
+    owe "colortone: Settings"
     mount -o bind,ro $P $SETTINGS || fail "colortone: bind $SETTINGS"
     am force-stop com.android.settings
   fi
@@ -1975,6 +2136,7 @@ highlights_bind() {
     mv $P.new $P
   fi
   set_meta $P 644 u:object_r:system_file:s0
+  owe "highlights: Settings"
   mount -o bind,ro $P $SETTINGS || fail "highlights: bind $SETTINGS"
   am force-stop com.android.settings
   log "highlights: its page is on (Settings > Notifications > Advanced settings)"
@@ -2004,6 +2166,7 @@ cam24fps_bind() {
       mv $P.new $P
     fi
     set_meta $P 644 u:object_r:system_file:s0
+    owe "profps: Camera"
     mount -o bind,ro $P $CAM_APK || fail "profps: bind $CAM_APK"
     am force-stop com.sec.android.app.camera
   fi
@@ -2083,7 +2246,10 @@ LC_PKG=com.samsung.android.offline.languagemodel
 LC_APK=languagecore-4.0.01.24.apk
 LC_MD5=994620f3071706391d17ff132ea16c42
 lc_ok() { [ "$(lc_installed)" -ge 400000000 ] 2>/dev/null; }
-lc_installed() { dumpsys package $LC_PKG 2>/dev/null | grep -m1 -oE 'versionCode=[0-9]+' | cut -d= -f2; }
+lc_installed() {   # Language Core's versionCode (nothing when it isn't installed); probe and status read it from their package list
+  if [ -n "$PKGS" ]; then pkg_code $LC_PKG; return; fi
+  dumpsys package $LC_PKG 2>/dev/null | grep -m1 -oE 'versionCode=[0-9]+' | cut -d= -f2
+}
 callscreen_apply() {
   lc_ok && { log "callscreen: Language Core $(lc_installed) already installed"; return 0; }
   A=$PL/callscreen/$LC_APK
@@ -2122,7 +2288,7 @@ wx_style() {   # the stock value plus GENWEATHER (the file may be our own copy, 
 }
 wx_code() { dumpsys package $WX_PKG 2>/dev/null | grep -m1 -oE 'versionCode=[0-9]+' | cut -d= -f2; }
 wx_stub() { dumpsys package $WX_PKG 2>/dev/null | grep -q 'versionName=[^ ]*-s23tweaks'; }
-wx_real() { pm path $WX_PKG >/dev/null 2>&1 && ! wx_stub; }
+wx_real() { pkg_has $WX_PKG && ! wx_stub; }
 wx_live_off() { pm list packages -d --user 0 2>/dev/null | grep -qx "package:$WX_LIVE"; }
 weather_apply() {   # after the framework restart, so the package manager is settled
   if wx_live_off; then pm enable --user 0 $WX_LIVE >/dev/null 2>&1 && log "weather: Samsung's live wallpaper app was disabled; turned it back on"; fi
@@ -2152,7 +2318,7 @@ NB_PKG=com.samsung.android.smartsuggestions; SN_PKG=com.samsung.android.app.spag
 pkg_state() { dumpsys package $1 2>/dev/null | grep -m1 -E '^ +User 0: .*enabled=' | grep -oE 'enabled=[0-9]+' | cut -d= -f2; }
 pkg_sig() { dumpsys package $1 2>/dev/null | grep -m1 -oE 'signatures:\[[0-9a-f][0-9a-f, ]*\]' | head -n 1; }   # not "past signatures:[]"
 sn_ver() { dumpsys package $SN_PKG 2>/dev/null | grep -m1 -oE 'versionName=[^ ]+' | cut -d= -f2; }
-sn_ok() { pm path $SN_PKG >/dev/null 2>&1 && case "$(pkg_state $SN_PKG)" in 2|3) false ;; *) true ;; esac; }   # 0/1/4 pass Now Brief's check
+sn_ok() { pkg_has $SN_PKG && case "$(pkg_state $SN_PKG)" in 2|3) false ;; *) true ;; esac; }   # 0/1/4 pass Now Brief's check
 nowbriefnews_apply() {   # after the framework restart, so the package manager is settled
   if pm path $SN_PKG >/dev/null 2>&1; then
     case "$(pkg_state $SN_PKG)" in 2|3) pm enable --user 0 $SN_PKG >/dev/null 2>&1 && log "nowbriefnews: Samsung News was turned off; turned it back on" ;; esac
@@ -2362,6 +2528,7 @@ battery_auth() {
     [ -f $E/$f ] || { log "battery: $E/$f missing; skipping the battery health page"; return 1; }
   done
   [ -e $PS/sec_auth ] && { log "battery: this phone already has a battery auth IC"; return 0; }
+  owe "battery: auth IC"
   mkdir -p $T
   mount -t tmpfs -o mode=755,context=u:object_r:sysfs:s0 s23tweaks_ps $T
   for e in $(ls $PS); do ln -s "$(readlink $PS/$e)" $T/$e; done
@@ -2386,12 +2553,12 @@ csc_unbind() {
   return 0
 }
 csc_bind() { cp "$1" $R/$3; chmod 644 $R/$3; chcon u:object_r:vendor_configs_file:s0 $R/$3; mount --bind $R/$3 "$2" || fail "bind $2"; }
-# callrec_make <out>: the phone's own stock cscfeature.xml, decoded, with call recording allowed in every
+# callrec_make <out> [<file>]: the phone's own stock cscfeature.xml, decoded, with call recording allowed in every
 # FeatureSet (multi-country files have one per country). Refuses a layout it can't edit line by line.
 REC_KEYS="<CscFeature_VoiceCall_ConfigRecording>RecordingAllowed</CscFeature_VoiceCall_ConfigRecording>
 <CscFeature_VoiceCall_SupportVoiceRecordingDuringHoldCall>TRUE</CscFeature_VoiceCall_SupportVoiceRecordingDuringHoldCall>"
-callrec_make() {
-  chmod 755 $OMCDEC 2>/dev/null; $OMCDEC $CSCF > $1.dec 2>>$L || { log "callrec: couldn't decode $CSCF"; rm -f $1.dec; return 1; }
+callrec_make() {   # callrec_make OUT [the phone's cscfeature.xml, where it isn't what $CSCF shows]
+  chmod 755 $OMCDEC 2>/dev/null; $OMCDEC ${2:-$CSCF} > $1.dec 2>>$L || { log "callrec: couldn't decode $CSCF"; rm -f $1.dec; return 1; }
   sets=$(grep -c '</FeatureSet>' $1.dec); lines=$(grep -cE '^[[:space:]]*</FeatureSet>[[:space:]]*$' $1.dec)
   if ! grep -q '</SamsungMobileFeature>' $1.dec || [ "$sets" = 0 ] || [ "$sets" != "$lines" ] || grep -q '<CscFeature_.*<CscFeature_' $1.dec; then
     log "callrec: $CSCF isn't laid out one feature per line; skipped"; rm -f $1.dec; return 1
@@ -2402,9 +2569,34 @@ callrec_make() {
     { print }' - $1.dec > $1 && rm -f $1.dec
   [ "$(grep -c 'ConfigRecording>RecordingAllowed<' $1)" = "$sets" ] || { log "callrec: editing $CSCF failed"; rm -f $1; return 1; }
 }
+# callrec_alone: the carrier files are as a callrec apply leaves them: its edited cscfeature.xml bound once, and
+# nothing of the module's on the others but nronly's own bind
+callrec_alone() {
+  set -- $(mnt_roots $CSCF); [ $# = 1 ] || return 1
+  case "$1" in */csc_callrec.xml) ;; *) return 1 ;; esac
+  for f in $CUST $PRISM; do bound $f && return 1; done
+  set -- $(mnt_roots $CCF); [ $# = 0 ] || { [ $# = 1 ] && nr_ours; } || return 1
+  return 0
+}
+# An apply used to take every carrier bind off, make the file again from the phone's own and bind it: a changed
+# mount, so a framework restart, every time. Now the file is first made from the copy of the phone's own
+# (keep_stock) while the binds stay; they stay for good when ours is the only one there and comes out the same.
 callrec_apply() {
-  csc_unbind; mkdir -p $R
-  callrec_make $R/csc_callrec.xml || return 1
+  mkdir -p $R; cr_keep=0; cr_src=""
+  if callrec_alone && keep_stock $CSCF cscfeature.xml; then cr_keep=1; cr_src=$STOCK
+  else owe "callrec: carrier config"; csc_unbind; keep_stock $CSCF cscfeature.xml; fi
+  if ! callrec_make $R/csc_callrec.new $cr_src; then
+    [ $cr_keep = 1 ] && { owe "callrec: carrier config"; csc_unbind; }   # as before: the phone's own files show again
+    return 1
+  fi
+  if [ $cr_keep = 1 ]; then
+    if cmp -s $R/csc_callrec.new $CSCF; then
+      rm -f $R/csc_callrec.new
+      log "callrec: call recording already on in $SC's carrier config (Phone app > Settings > Record calls)"; return 0
+    fi
+    owe "callrec: carrier config"; csc_unbind
+  fi
+  mv -f $R/csc_callrec.new $R/csc_callrec.xml
   chmod 644 $R/csc_callrec.xml; chcon u:object_r:vendor_configs_file:s0 $R/csc_callrec.xml
   mount --bind $R/csc_callrec.xml $CSCF || fail "bind $CSCF"
   log "callrec: call recording on in $SC's carrier config (Phone app > Settings > Record calls)"
@@ -2414,9 +2606,19 @@ callrec_apply() {
 # Present the phone as the Indian S23 Ultra so Samsung Wallet's India features and the 6 GHz hotspot
 # work. Runtime only (see the IN_MODEL comment); the marker lets csc_paths/why_not tell our spoofed INS
 # from a phone that is genuinely INS.
+india_id_same() {   # every identity property that's set already holds india's value
+  for p in $IN_MODEL_PROPS; do ii_v=$(getprop $p); [ -z "$ii_v" ] || [ "$ii_v" = $IN_MODEL ] || return 1; done
+  for p in $IN_SALES_PROPS; do ii_v=$(getprop $p); [ -z "$ii_v" ] || [ "$ii_v" = INS ] || return 1; done
+  [ "$(getprop ro.csc.countryiso_code)" = IN ]
+}
 india_identity() {
   RP=/data/adb/ksu/bin/resetprop
   [ -x $RP ] || { log "india: KernelSU resetprop not found; device identity unchanged (Samsung Wallet may show 'not supported')"; return 1; }
+  # set by an earlier apply in this boot: nothing to change, nothing owed (Samsung Wallet isn't stopped again)
+  if [ -e $V/india_identity ] && india_id_same; then
+    log "india: device already reported as $IN_MODEL / INS, country IN"; return 0
+  fi
+  owe "india: device identity"; : > $RIL_OWED
   for p in $IN_MODEL_PROPS; do [ -n "$(getprop $p)" ] && $RP $p $IN_MODEL; done
   for p in $IN_SALES_PROPS; do [ -n "$(getprop $p)" ] && $RP $p INS; done
   $RP ro.csc.countryiso_code IN
@@ -2447,19 +2649,43 @@ india_simprompt_on() {
   rm -f $V/india_simprompt
   log "india: carrier-switch prompt restored (india not picked)"
 }
-india_apply() {
-  csc_unbind; mkdir -p $R; I=$D/files/ins
-  csc_bind $I/cscfeature.xml $CSCF csc_ins.xml
-  [ -f $CCF ] && csc_bind $I/customer_carrier_feature.json $CCF ccf_ins.json
-  [ -f $CUST ] && csc_bind $I/customer.xml $CUST customer_ins.xml
-  # prism: full copy of the phone's folder (its sales_code.dat etc. unchanged) plus INS keystrings/images
-  if [ -n "$PRISM" ] && [ -d $PRISM ]; then
-    rm -rf $R/prism; mkdir $R/prism; cp -p $PRISM/* $R/prism/
-    for f in $I/prism/*; do n=${f##*/}; case $n in INS_keystrings.dat) n=${SC}_keystrings.dat ;; esac; cp $f $R/prism/$n; done
-    chmod 755 $R/prism; chmod 644 $R/prism/*; chcon -R u:object_r:vendor_configs_file:s0 $R/prism
-    mount --bind $R/prism $PRISM || fail "bind $PRISM"
+# india_same: india's files are bound just as india_apply would bind them now (nronly's edit may sit on top of
+# the carrier features). They then stay as they are; every apply used to take them off and bind them again.
+india_same() {
+  I=$D/files/ins
+  bound $CSCF && cmp -s $I/cscfeature.xml $CSCF || return 1
+  if [ -f $CCF ]; then
+    if nr_ours; then   # what's under nronly's bind has to be india's file
+      set -- $(mnt_roots $CCF); [ $# = 2 ] && [ "${1##*/}" = ccf_ins.json ] || return 1
+      cmp -s $I/customer_carrier_feature.json $R/ccf_ins.json || return 1
+    else bound $CCF && cmp -s $I/customer_carrier_feature.json $CCF || return 1; fi
   fi
-  log "india: INS carrier config on (sales code stays $SC on disk)"
+  if [ -f $CUST ]; then bound $CUST && cmp -s $I/customer.xml $CUST || return 1; fi
+  if [ -n "$PRISM" ] && [ -d $PRISM ]; then
+    set -- $(mnt_roots $PRISM); [ $# = 1 ] || return 1
+    case "$1" in */run/prism) ;; *) return 1 ;; esac
+    for f in $I/prism/*; do n=${f##*/}; case $n in INS_keystrings.dat) n=${SC}_keystrings.dat ;; esac; cmp -s $f $PRISM/$n || return 1; done
+  fi
+  return 0
+}
+india_apply() {
+  mkdir -p $R; I=$D/files/ins
+  if india_same; then log "india: INS carrier config already on (sales code stays $SC on disk)"
+  else
+    owe "india: carrier config"; : > $RIL_OWED
+    csc_unbind
+    csc_bind $I/cscfeature.xml $CSCF csc_ins.xml
+    [ -f $CCF ] && csc_bind $I/customer_carrier_feature.json $CCF ccf_ins.json
+    [ -f $CUST ] && csc_bind $I/customer.xml $CUST customer_ins.xml
+    # prism: full copy of the phone's folder (its sales_code.dat etc. unchanged) plus INS keystrings/images
+    if [ -n "$PRISM" ] && [ -d $PRISM ]; then
+      rm -rf $R/prism; mkdir $R/prism; cp -p $PRISM/* $R/prism/
+      for f in $I/prism/*; do n=${f##*/}; case $n in INS_keystrings.dat) n=${SC}_keystrings.dat ;; esac; cp $f $R/prism/$n; done
+      chmod 755 $R/prism; chmod 644 $R/prism/*; chcon -R u:object_r:vendor_configs_file:s0 $R/prism
+      mount --bind $R/prism $PRISM || fail "bind $PRISM"
+    fi
+    log "india: INS carrier config on (sales code stays $SC on disk)"
+  fi
   india_identity
   india_simprompt_off
 }
@@ -2474,10 +2700,22 @@ india_apply() {
 # framework restarts. 5G only means 5G standalone: no LTE fallback, so no signal where SA isn't deployed.
 CCF_NR=ccf_nr.json
 nr_ours() { [ -n "$CCF" ] && grep " $CCF " /proc/self/mountinfo 2>/dev/null | tail -n 1 | grep -q "/$CCF_NR "; }
+nr_drop() { owe "nronly: carrier features"; n=0; while nr_ours && [ $n -lt 5 ]; do umount $CCF; n=$((n+1)); done; }
 nronly_apply() {
-  mkdir -p $R; n=0; while nr_ours && [ $n -lt 5 ]; do umount $CCF; n=$((n+1)); done   # rebuild from what's under ours
-  chmod 755 $OMCDEC 2>/dev/null
-  $OMCDEC $CCF > $R/ccf_nr.dec 2>>$L || { log "nronly: couldn't decode $CCF"; rm -f $R/ccf_nr.dec; return 1; }
+  mkdir -p $R; chmod 755 $OMCDEC 2>/dev/null
+  # Made from what's under our own bind: the phone's file or india's. An apply used to take ours off to read it
+  # and bind it again: a changed mount, so a framework restart, every time. With what's under it in reach (the
+  # copy of the phone's own, keep_stock, or india's file in $R) ours stays on while the edit is made again, and
+  # stays for good when the edit comes out as what's bound. Anything else under it: off it comes, as before.
+  nr_keep=0; nr_src=$CCF
+  if nr_ours; then
+    set -- $(mnt_roots $CCF)
+    if [ $# = 1 ] && keep_stock $CCF customer_carrier_feature.json; then nr_keep=1; nr_src=$STOCK
+    elif [ $# = 2 ] && [ "${1##*/}" = ccf_ins.json ]; then nr_keep=1; nr_src=$R/ccf_ins.json
+    else nr_drop; fi
+  fi
+  [ $nr_keep = 1 ] || bound $CCF || keep_stock $CCF customer_carrier_feature.json   # the phone's own shows: keep a copy for the next apply
+  $OMCDEC $nr_src > $R/ccf_nr.dec 2>>$L || { [ $nr_keep = 1 ] && nr_drop; log "nronly: couldn't decode $CCF"; rm -f $R/ccf_nr.dec; return 1; }
   # every "feature": { ... } block holds one "key": "value" per line; anything else and we leave the file alone
   awk 'function v(l) { sub(/^[^:]*: *"/, "", l); sub(/" *,? *$/, "", l); return l }
     /"feature": *\{ *$/ { print; inb = 1; n = 0; next }
@@ -2503,18 +2741,28 @@ nronly_apply() {
   blocks=$(grep -c '"feature": *{ *$' $R/ccf_nr.dec)
   if [ $ok != 0 ] || [ "$blocks" -lt 1 ] || [ "$(grep -c '_Add5gOnly' $R/ccf_nr.txt)" != "$blocks" ] ||
      [ "$(grep -c '"CarrierFeature_Setting_CustNetworkSelMenu4": "[^"]*LTEONLY' $R/ccf_nr.txt)" != "$blocks" ]; then
+    [ $nr_keep = 1 ] && nr_drop
     log "nronly: $CCF isn't laid out the way this edit expects; skipped"; rm -f $R/ccf_nr.dec $R/ccf_nr.txt; return 1
+  fi
+  if [ $nr_keep = 1 ]; then
+    # compared decoded: the same text needn't encode to the same bytes twice
+    if $OMCDEC $CCF 2>/dev/null | cmp -s - $R/ccf_nr.txt; then
+      rm -f $R/ccf_nr.dec $R/ccf_nr.txt
+      log "nronly: 'LTE only' and '5G only' already in Network mode for both SIMs (Settings > Connections > Mobile networks > Network mode)"; return 0
+    fi
+    nr_drop
   fi
   $OMCDEC -e $R/ccf_nr.txt > $R/$CCF_NR.new 2>>$L && $OMCDEC $R/$CCF_NR.new 2>/dev/null | cmp -s - $R/ccf_nr.txt ||
     { log "nronly: encoding the edited carrier features failed; skipped"; rm -f $R/$CCF_NR.new $R/ccf_nr.dec $R/ccf_nr.txt; return 1; }
   mv $R/$CCF_NR.new $R/$CCF_NR; rm -f $R/ccf_nr.dec $R/ccf_nr.txt
   chmod 644 $R/$CCF_NR; chcon u:object_r:vendor_configs_file:s0 $R/$CCF_NR
+  owe "nronly: carrier features"
   mount --bind $R/$CCF_NR $CCF || { log "nronly: couldn't bind $CCF"; return 1; }
   log "nronly: 'LTE only' and '5G only' added to Network mode for both SIMs (Settings > Connections > Mobile networks > Network mode)"
 }
 nronly_off() {
   nr_ours || return 1
-  n=0; while nr_ours && [ $n -lt 5 ]; do umount $CCF; n=$((n+1)); done
+  nr_drop
   log "nronly: not picked; Network mode is back to Samsung's list"
 }
 
@@ -2548,6 +2796,7 @@ natroam_apply() {
       '<item value="404" />' '<item value="405" />' '<item value="406" />' '</string-array>' \
       "<string name=\"__carrier_config_package_version__\">$ver</string>" '</bundle>' > $R/natroam.xml
     if ! cmp -s $R/natroam.xml $o 2>/dev/null; then
+      owe "natroam: carrier config override"
       cat $R/natroam.xml > $o; chown 1001:1001 $o; chmod 600 $o; chcon u:object_r:radio_data_file:s0 $o
       grep -qxF "$o" $NROAM 2>/dev/null || echo "$o" >> $NROAM
       changed=0
@@ -2690,6 +2939,7 @@ hotspot6g_pre() {
   fi
   $RP $H6_PROP 1
   h6_offered && { rm -f $H6_NO; log "hotspot6g: already on"; return 1; }
+  owe "hotspot6g: 6 GHz override"
   H6_SHIP=$(getprop ro.product_ship); [ "$H6_SHIP" = false ] && H6_SHIP=""
   [ -n "$H6_SHIP" ] && $RP ro.product_ship false
   H6_WAIT=1
@@ -2717,6 +2967,7 @@ AODB=/product/overlay/s23tweaks-aodbright.apk
 aodb_apply() {
   [ -f $AODB ] && { log "display: AOD brightness curve already in"; return 1; }
   [ -f $D/files/aodbright.apk ] || { log "display: files/aodbright.apk missing; AOD brightness curve skipped"; return 1; }
+  owe "display: AOD brightness curve"
   T=/dev/s23tweaks_aodb; mkdir -p $T; mounted $T tmpfs || mount -t tmpfs -o mode=755 s23tweaks_aodb $T
   cp $D/files/aodbright.apk $T/${AODB##*/} && chmod 644 $T/${AODB##*/} && chcon -R u:object_r:system_file:s0 $T || fail "aodbright copy"
   mount -t overlay s23tweaks_product_overlay -o ro,lowerdir=$T:/product/overlay /product/overlay || fail "overlay on /product/overlay"
@@ -2746,6 +2997,7 @@ hideksu_apply() {
   [ -f $PL/hideksu/services.jar ] || { log "hideksu: payload missing; skipped"; return 1; }
   hideksu_on && { log "hideksu: patched services.jar already loaded"; return 1; }
   T=/dev/s23tweaks_svc; mkdir -p $T; mounted $T tmpfs || mount -t tmpfs -o mode=755 s23tweaks_svc $T
+  owe "hideksu: services.jar"
   bound $KSUJAR && umount $KSUJAR 2>/dev/null   # drop any earlier bind so one clean layer remains
   set -- $(hks_row)
   [ "$(md5 $KSUJAR)" = "$1" ] || { log "hideksu: this phone's services.jar isn't one a patch was made from; skipped"; return 1; }
@@ -3182,8 +3434,21 @@ restart_framework() {
 mod_ver() { if [ $MODULE = 1 ]; then grep -m1 '^version=' $D/module.prop | cut -d= -f2; else echo "script (install.sh)"; fi; }
 phone_facts() {
   model=$(getprop ro.product.model); build=$(getprop ro.build.PDA); csc=$(getprop ro.csc.sales_code)
-  gms=$(dumpsys package com.google.android.gms 2>/dev/null | grep -m1 -oE 'versionCode=[0-9]+' | cut -d= -f2)
+  PDA=$build; : "${KREL:=$(uname -r)}"
+  gms=$(gms_code)
   lcv=$(lc_installed)
+}
+# gms_code: Play services' versionCode. From the package list snap_take read (probe, status); otherwise one
+# "pm list" line, the name matched whole (the filter also lists com.google.android.gms.* packages). It used to
+# be a full "dumpsys package" (thousands of lines) for this one number; that stays as the fallback when pm
+# gives nothing, so the number, and the marks kept by it (gms_key, wr_key), are the same as before.
+gms_code() {
+  gc_v=""
+  [ -n "$PKGS" ] && gc_v=$(pkg_code com.google.android.gms)
+  [ -n "$gc_v" ] || gc_v=$(pm list packages --show-versioncode --user 0 com.google.android.gms 2>/dev/null |
+    sed -n 's/^package:com\.google\.android\.gms versionCode:\([0-9][0-9]*\).*/\1/p' | head -n 1)
+  [ -n "$gc_v" ] || gc_v=$(dumpsys package com.google.android.gms 2>/dev/null | grep -m1 -oE 'versionCode=[0-9]+' | cut -d= -f2)
+  echo "$gc_v"
 }
 # why_not TWEAK: print why it can't run on this phone (nothing if it can). Needs phone_facts.
 why_not() {
@@ -3209,10 +3474,10 @@ why_not() {
       [ -n "$(ead_row)" ] || echo "needs firmware $(ead_builds) (it patches that build's Settings app; this phone runs $build)" ;;
     hotspot6g) [ -x /data/adb/ksu/bin/resetprop ] || echo "needs KernelSU's resetprop" ;;
     weather)
-      pm path $WX_LIVE >/dev/null 2>&1 || { echo "this phone has no Samsung live wallpaper app ($WX_LIVE)"; return; }
-      pm path com.samsung.android.app.dressroom >/dev/null 2>&1 || echo "this phone has no Wallpaper and style app (DressRoom)" ;;
+      pkg_has $WX_LIVE || { echo "this phone has no Samsung live wallpaper app ($WX_LIVE)"; return; }
+      pkg_has com.samsung.android.app.dressroom || echo "this phone has no Wallpaper and style app (DressRoom)" ;;
     camerahdr) grep -q "<SEC_FLOATING_FEATURE_$CH_KEY>[^<]" $FF 2>/dev/null || echo "this firmware has no $CH_KEY camera setting to add the HDR steps to" ;;
-    videosoftening|afcontrol|aelimit) grep -q '</SecFloatingFeatureSet>' $FF 2>/dev/null || echo "this firmware's $FF can't be edited" ;;
+    videosoftening|afcontrol|aelimit) ff_ok || echo "this firmware's $FF can't be edited" ;;
     tenbit) [ -f $TB_LIB ] || echo "this phone has no $TB_LIB" ;;
     wearretry) [ -x $AIR/sqlite3 ] || echo "needs the AirDrop download (its sqlite3 sets the flag): pick AirDrop, apply, then pick this" ;;
     # an older version's patched SystemUI still mounted (an upgrade before a reboot) hides the stock md5; it was
@@ -3222,21 +3487,21 @@ why_not() {
       set -- $(hks_row); m=$(md5 $KSUJAR)
       [ -n "$1" ] && { [ "$m" = $1 ] || bound $KSUJAR; } ||
         { echo "this phone's /system/framework/services.jar (md5 $m) isn't one a patch was made from ($(echo "$HIDEKSU_JARS" | cut -d' ' -f3- | tr '\n' ',' | sed 's/,$//; s/,/, /g')); tools/hideksupatch.sh can make one"; return; }
-      pm path me.weishu.kernelsu >/dev/null 2>&1 || echo "the KernelSU manager (me.weishu.kernelsu) isn't installed, so there's nothing to hide" ;;
+      pkg_has me.weishu.kernelsu || echo "the KernelSU manager (me.weishu.kernelsu) isn't installed, so there's nothing to hide" ;;
     hdr2023) for f in $H23_LIBS; do [ -f /system/lib64/$f ] || { echo "this phone has no /system/lib64/$f to replace"; return; }; done ;;
-    logvideo|camextras|wideflash|prowbtint|zoomrocker|slowmoaf|extstorage|anamorphic|uhd60lenses) grep -q '</resources>' $CF 2>/dev/null || echo "this firmware's $CF can't be edited" ;;
-    profps) grep -q '</resources>' $CF 2>/dev/null || echo "this firmware's $CF can't be edited" ;;
+    logvideo|camextras|wideflash|prowbtint|zoomrocker|slowmoaf|extstorage|anamorphic|uhd60lenses) cf_ok || echo "this firmware's $CF can't be edited" ;;
+    profps) cf_ok || echo "this firmware's $CF can't be edited" ;;
     galaxyai)
       for p in $GAI_APPS; do [ -f /system/$p/${p#*/}.apk ] || { echo "this phone has no /system/$p/${p#*/}.apk to replace"; return; }; done ;;
     highlights)
       cmd package query-services -a android.intellivoiceservice.SummarizationService 2>/dev/null | grep -q SummarizationService ||
         echo "this phone has no on-device summarization service (com.samsung.android.intellivoiceservice)" ;;
     settingssearch) [ -f /system/$SSI/SecSettingsIntelligence.apk ] || echo "this phone has no /system/$SSI to replace" ;;
-    rambler) pm path $GB_PKG >/dev/null 2>&1 || echo "Gboard (com.google.android.inputmethod.latin) isn't installed" ;;
+    rambler) pkg_has $GB_PKG || echo "Gboard (com.google.android.inputmethod.latin) isn't installed" ;;
     nronly)
       [ -f "$CCF" ] || { echo "can't find this phone's customer_carrier_feature.json (mdc.system.path is '$CSYS')"; return; }
       [ -f $OMCDEC ] || { echo "files/omcdec is missing"; return; }
-      pm path com.samsung.android.app.telephonyui >/dev/null 2>&1 || echo "this phone has no Samsung TelephonyUI (Mobile networks settings)" ;;
+      pkg_has com.samsung.android.app.telephonyui || echo "this phone has no Samsung TelephonyUI (Mobile networks settings)" ;;
     natroam)
       [ -d $CC_DIR ] || { echo "can't find the Phone app's carrier config folder"; return; }
       [ -n "$(natroam_files)" ] || echo "needs an Indian SIM (Airtel, Jio, Vi, BSNL)" ;;
@@ -3244,7 +3509,7 @@ why_not() {
       [ -x $EFST ] || { echo "files/efstool is missing"; return; }
       [ -x /vendor/bin/diag_socket_log ] || { echo "this firmware has no /vendor/bin/diag_socket_log to reach the modem with"; return; }
       [ "$(getprop persist.radio.multisim.config)" = dsds ] || echo "needs a dual-SIM phone in dual standby (DSDS) mode" ;;
-    nowbriefnews) pm path $NB_PKG >/dev/null 2>&1 || echo "this phone has no Now Brief ($NB_PKG)" ;;
+    nowbriefnews) pkg_has $NB_PKG || echo "this phone has no Now Brief ($NB_PKG)" ;;
     callscreen)
       [ "${lcv:-0}" -ge 400000000 ] 2>/dev/null || cs_room ||
         echo "needs about 7 GB free on the phone for its 3.1 GB download" ;;
@@ -3278,14 +3543,14 @@ is_on() {
       # when the Camera APK is one the patch knows and active, 24 fps needs the patched copy bound
       # too; an unknown APK (or a Galaxy Store update) leaves the XML rates on and only those two off
       { set -- $(cam24_row)
-        if [ -n "$1" ] && pm path com.sec.android.app.camera 2>/dev/null | grep -q "^package:$CAM_APK$"; then
+        if [ -n "$1" ] && pkg_at com.sec.android.app.camera $CAM_APK; then
           bound $CAM_APK && grep -q 'name="BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_3840X2160_24FPS".*supported-mode="[^"]*video' $CF 2>/dev/null
         else true; fi; } ;;
     uhd60lenses) bound $CF && grep -q 'name="BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_3840X2160_60FPS".*seamless-zoom-support="true"' $CF 2>/dev/null ;;
     autoframe) grep -q "<SEC_FLOATING_FEATURE_CAMERA_CONFIG_AUTOFRAMING>uhd<" $FF 2>/dev/null ;;
     bargein) grep -q "<SEC_FLOATING_FEATURE_BIXBY_CONFIG_BARGEIN_PARAM_MODE>2<" $FF 2>/dev/null ;;
     wearretry) wr_live ;;
-    weather) grep -q "<SEC_FLOATING_FEATURE_$WX_KEY>[^<]*GENWEATHER" $FF 2>/dev/null && pm path $WX_PKG >/dev/null 2>&1 && ! wx_live_off ;;
+    weather) grep -q "<SEC_FLOATING_FEATURE_$WX_KEY>[^<]*GENWEATHER" $FF 2>/dev/null && pkg_has $WX_PKG && ! wx_live_off ;;
     settingssearch) bound /system/$SSI/SecSettingsIntelligence.apk ;;
     callscreen) [ "$(lc_installed)" -ge 400000000 ] 2>/dev/null ;;
     nowbriefnews) sn_ok ;;
@@ -3345,6 +3610,15 @@ apply)
   if [ "${S23T_LOCKED:-0}" = 1 ] && [ -d $APPLY_LOCK ]; then echo $$ > $APPLY_LOCK/pid   # handed over by start
   else take_lock || { echo "another apply is already running (see $L)" >&2; exit 3; }; fi
   trap apply_exit EXIT
+  # The framework restart's account (see RST_OWED), before this apply's first log line. An apply earlier in this
+  # boot that kept none (an older version's: it left its end mark, or only its "applying:" line) may have stopped
+  # between a mount and the restart: that counts as owed, as does india's mobile network restart.
+  restart=0; rst_was=0
+  if [ ! -e $RST_KEPT ]; then
+    { [ -e /dev/s23tweaks_applied ] || grep -q '^[0-9.]* applying:' $HIST 2>/dev/null; } &&
+      { owe "an apply earlier in this boot kept no account of the restart"; : > $RIL_OWED; }
+    : > $RST_KEPT
+  fi
   [ -e $REMOVED ] && { : > $L; fail "$REMOVED_MSG"; }
   rec_start
   picks=$(migrate_choices "$2")
@@ -3365,7 +3639,7 @@ apply)
   echo "$picks" > $V/choices; sync
   has wifi7 && ! has airdrop && fail "wifi7 needs airdrop (the S24 Wi-Fi driver)"
   phone_facts; keep=""
-  log "module $(mod_ver) on $model $build ($csc), Android $(getprop ro.build.version.release), kernel $(uname -r)"
+  log "module $(mod_ver) on $model $build ($csc), Android $(getprop ro.build.version.release), kernel $KREL"
   for x in $picks; do
     w=$(why_not $x); if [ -n "$w" ]; then log "$x: skipped: $w"; else keep="$keep $x"; fi
   done
@@ -3407,9 +3681,13 @@ apply)
       cmd wifi set-wifi-enabled disabled; log "airdrop: Wi-Fi was off before the apply, so it's off again"
     fi
   fi
-  restart=0
-  has airdrop && airdrop_overlays && restart=1
-  payload_apply && restart=1   # camerahdr hdr2023 audioeraser colortone galaxyai: before the flag file
+  # What's mounted where the framework reads its files, before the steps below, to compare after them. Kept from
+  # an apply that stopped before it could compare.
+  [ -s $RST_SIG ] || fw_sig > $RST_SIG
+  # The steps below owe the framework restart themselves, and only when they change something (owe). rst_was
+  # marks an apply that would have restarted it before that, for the line that says it wasn't needed.
+  has airdrop && airdrop_overlays
+  payload_apply && rst_was=1   # camerahdr hdr2023 audioeraser colortone galaxyai: before the flag file
   has battery && { ff_tags="$ff_tags BATTERY_SUPPORT_BSOH_SETTINGS SETTINGS_ENABLE_EU_BATTERY_REGULATORY"; battery_auth; }
   has features && ff_tags="$ff_tags SETTINGS_SUPPORT_AUTO_POWER_ON_OFF AUDIO_SUPPORT_VOIP_SOUND_LOUDER"
   if has display; then  # the lock screen wallpaper on Always On Display
@@ -3420,7 +3698,7 @@ apply)
     # Keep AOD_BRIGHTNESS_ANIMATION: without it the wallpaper on AOD can't be seen on the S23. With it
     # the wallpaper starts bright and dims sharply after a few seconds, to the S23's AOD brightness: the
     # AOD app's light-sensor curve is empty on the S23 (0 nits). aodb_apply adds the S24 Ultra's curve.
-    aodb_apply && restart=1
+    aodb_apply
   elif [ -f $AODB ]; then log "display: not picked, but the AOD brightness curve stays until a reboot"
   fi
   if has logvideo; then
@@ -3448,7 +3726,7 @@ $CF_PROFPS"
   has profps && cf_slowmo_modes="BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_3840X2160_120FPS BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_1920X1080_120FPS"
   has uhd60lenses && cf_seamless_modes="BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_3840X2160_60FPS"
   has profps && cf_video_modes="BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_3840X2160_24FPS BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_1920X1080_24FPS BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_7680X4320_24FPS FRONT_CAMCORDER_RESOLUTION_FEATURE_MAP_3840X2160_24FPS FRONT_CAMCORDER_RESOLUTION_FEATURE_MAP_1920X1080_24FPS"
-  camfeat_apply && restart=1
+  camfeat_apply && rst_was=1
   has profps && cam24fps_bind   # XML-only when the Camera APK isn't one the patch knows; the log says what was skipped
   # 4K auto framing (untested): the S24's UHD setting for auto framing in video
   has autoframe && ff_set CAMERA_CONFIG_AUTOFRAMING uhd
@@ -3457,17 +3735,14 @@ $CF_PROFPS"
   has afcontrol && { ff_set CAMERA_SUPPORT_AFSPEED TRUE; ff_set CAMERA_SUPPORT_AFSENSITIVITY TRUE; }
   has aelimit && ff_set CAMERA_SUPPORT_AUTO_EXPOSURE_LIMIT TRUE
   has slowmoaf && ff_set CAMERA_SUPPORT_AF_DURING_SLOWMOTION_RECORDING TRUE
-  if has logvideo; then logviull_apply   # restarts only the camera driver
-  elif bound $LV_LIB; then
-    if tb_restart lv_unbind; then log "logvideo: not picked; stock VIULL back"
-    else log "logvideo: not picked; took the VIULL fix off, but the camera driver didn't stay up afterwards"; fi
-  fi
-  has tenbit && tenbit_apply   # restarts only the camera driver
-  if has camextras; then hlock_apply   # restarts only the camera driver
-  elif bound $HL_LIB || bound $HA_LIB || bound $HL2_LIB || bound $HA2_LIB; then
-    if tb_restart hl_unbind; then log "camextras: not picked; stock EIS back"
-    else log "camextras: not picked; took the levelling copies off, but the camera driver didn't stay up afterwards"; fi
-  fi
+  # the camera driver's files: each gets ready, then one restart of the camera driver serves all three (cam_apply)
+  CAM_ON=""; CAM_OFF=""
+  if has logvideo; then logviull_prep
+  elif bound $LV_LIB; then CAM_OFF="$CAM_OFF lv"; fi
+  has tenbit && tenbit_prep
+  if has camextras; then hlock_prep
+  elif bound $HL_LIB || bound $HA_LIB || bound $HL2_LIB || bound $HA2_LIB; then CAM_OFF="$CAM_OFF hl"; fi
+  cam_apply   # restarts only the camera driver
   # Bixby barge-in (untested): talk over Bixby while it answers, as on the S24
   has bargein && ff_set BIXBY_CONFIG_BARGEIN_PARAM_MODE 2
   if has highlights; then nh_apply
@@ -3475,25 +3750,39 @@ $CF_PROFPS"
   # Lock screen Weather effect: the editor's Weather button (weather_apply adds the AI Core stub)
   has weather && ff_set $WX_KEY "$(wx_style)"
   # Draw apps with Vulkan instead of OpenGL (Samsung's libhwui ignores ro.hwui.use_vulkan)
-  has vulkan && { setprop debug.hwui.renderer skiavk; log "vulkan: apps render with Skia on Vulkan"; restart=1; }
-  has hideksu && hideksu_apply && restart=1   # patched services.jar: needs a framework restart to load
-  ff_apply && restart=1
-  if has india; then india_apply && { setprop ctl.restart ril-daemon; log "india: mobile network restarting"; restart=1; }
-  elif has callrec; then callrec_apply && restart=1; fi
+  if has vulkan; then
+    rst_was=1
+    # set by an apply of this boot (VK_SET) and still set: the restart it owed then has loaded it
+    if [ -e $VK_SET ] && [ "$(getprop debug.hwui.renderer)" = skiavk ]; then log "vulkan: already on (apps render with Skia on Vulkan)"
+    else owe "vulkan: renderer"; setprop debug.hwui.renderer skiavk; : > $VK_SET; log "vulkan: apps render with Skia on Vulkan"; fi
+  fi
+  has hideksu && hideksu_apply   # patched services.jar: needs a framework restart to load
+  ff_apply && rst_was=1
+  if has india; then
+    india_apply && rst_was=1
+    # the mobile network restarts when india's files or the identity changed (RIL_OWED, marked before the first
+    # change and taken off here), not at every apply
+    [ -e $RIL_OWED ] && { setprop ctl.restart ril-daemon; rm -f $RIL_OWED; log "india: mobile network restarting"; }
+  elif has callrec; then callrec_apply && rst_was=1; fi
   has india || india_simprompt_on   # restore the carrier-switch prompt we suppressed for india
-  if has nronly; then nronly_apply && restart=1   # after india/callrec, which rebind the carrier files
-  else nronly_off && restart=1; fi
-  if has natroam; then natroam_apply && restart=1   # the Phone app reads the override when it starts
-  elif natroam_off; then log "natroam: not picked; national roaming shows as roaming again"; restart=1; fi
+  if has nronly; then nronly_apply && rst_was=1   # after india/callrec, which rebind the carrier files
+  else nronly_off; fi
+  if has natroam; then natroam_apply   # the Phone app reads the override when it starts
+  elif [ -s $NROAM ]; then owe "natroam: carrier config override"; natroam_off && log "natroam: not picked; national roaming shows as roaming again"
+  else natroam_off; fi
   if has rambler; then rambler_apply
   elif rambler_off; then log "rambler: not picked; Gboard's flag overrides are back as they were"; fi
-  if has hotspot6g; then hotspot6g_pre && restart=1   # after india, which may set the country to IN
+  if has hotspot6g; then hotspot6g_pre   # after india, which may set the country to IN
   elif [ "$(getprop $H6_PROP)" = 1 ]; then
     RP=/data/adb/ksu/bin/resetprop
     if [ -x $RP ]; then $RP $H6_PROP 0 && log "hotspot6g: not picked; 6 GHz override off"
     else log "hotspot6g: KernelSU resetprop not found; the 6 GHz override stays until a reboot"; fi
   fi
   apk_binds
+  # a mount the framework reads that changed without its step owing the restart is owed all the same
+  # (looked at before chargewatts' own binds, which only SystemUI has to restart for)
+  [ $restart = 1 ] || [ "$(fw_sig)" = "$(cat $RST_SIG 2>/dev/null)" ] ||
+    owe "a mount in /system, /system_ext, /product or the carrier folders changed"
   cw_restart=0; cw_check=0
   if has chargewatts || has wifi7icon; then
     if cw_bad; then
@@ -3506,10 +3795,17 @@ $CF_PROFPS"
   elif cw_ours $SYSUI; then cw_off && { log "chargewatts/wifi7icon: not picked; stock SystemUI back"; cw_restart=1; }
   else rm -f $CW_STEPS $CW_FLAG $W7_FLAG; fi   # neither picked and no bind (a reboot took it off): their files in SystemUI's storage go too
   cw_t0=$(cut -d. -f1 /proc/uptime)   # before the restarts below: sysui_stable wants a SystemUI started after this
+  # The one place the framework restart is decided: owed by a step of this apply, or still owed from an apply
+  # that never got this far (see RST_OWED). The mark comes off only once the framework is back.
+  [ -e $RST_OWED ] && restart=1
   if [ $restart = 1 ]; then
     cwd=$(cw_aod_data); [ -n "$cwd" ] && umount -l "$cwd"   # no bind over a /data/app apk while the package manager rescans
     restart_framework
+    rm -f $RST_OWED $RST_SIG
     [ -n "$cwd" ] && has chargewatts && cw_bind aod "$(aod_apk)" && sysui_restart
+  else
+    rm -f $RST_SIG
+    [ $rst_was = 1 ] && log "no framework restart needed: nothing it reads when it starts has changed"
   fi
   # SystemUI restarts with the patched copy; it's marked live (and kept) only once it has stayed up (cw_settle)
   [ $cw_restart = 1 ] && { [ $restart = 1 ] || sysui_restart; { has chargewatts || has wifi7icon; } && cw_check=1; }
@@ -3557,17 +3853,24 @@ start)
   ;;
 probe)
   # One line of JSON for the WebUI and install.sh. Values never contain quotes or backslashes.
-  phone_facts; kern=$(uname -r); android=$(getprop ro.build.version.release)
+  # It only looks, so the mount table and the package list are read once (snap_take) and every tweak answers
+  # from those. One subshell a tweak (why_not's answer) where there were four; is_on runs in this shell, so the
+  # loop's own names (pj_*) are ones no function uses.
+  snap_take
+  phone_facts; kern=$KREL; android=$(getprop ro.build.version.release)
   ver=$( [ $MODULE = 1 ] && grep -m1 '^version=' $D/module.prop | cut -d= -f2 || echo script)
-  j() { w=$(why_not $1); printf '{"id":"%s","available":%s,"why":"%s","active":%s}' "$1" \
-          "$( [ -z "$w" ] && echo true || echo false)" "$w" "$(is_on $1 && echo true || echo false)"; }
   sim=$(getprop gsm.sim.operator.numeric | cut -d, -f1)   # MCC+MNC of the first SIM; 404/405/406 = India
   printf '{"version":"%s","module":%s,"phone":{"model":"%s","firmware":"%s","csc":"%s","android":"%s","kernel":"%s","gms":%s,"sim":"%s"},' \
     "$ver" "$( [ $MODULE = 1 ] && echo true || echo false)" "$model" "$build" "$csc" "$android" "$kern" "${gms:-0}" "$sim"
   # "dead": the helper daemons that should be running and aren't (dead_daemons), for "a helper isn't running"
   printf '"picked":"%s","autostart":%s,"applying":%s,"dead":[%s],"tweaks":[' "$(migrate_choices "$(cat $V/choices 2>/dev/null)")" \
     "$( [ -f $V/autostart ] && echo true || echo false)" "$( lock_alive && echo true || echo false)" "$(dead_daemons)"
-  sep=""; for x in $TWEAK_IDS; do printf '%s%s' "$sep" "$(j $x)"; sep=","; done
+  pj_sep=""
+  for pj_x in $TWEAK_IDS; do
+    pj_w=$(why_not $pj_x); if [ -z "$pj_w" ]; then pj_av=true; else pj_av=false; fi
+    if is_on $pj_x; then pj_on=true; else pj_on=false; fi
+    printf '%s{"id":"%s","available":%s,"why":"%s","active":%s}' "$pj_sep" "$pj_x" $pj_av "$pj_w" $pj_on; pj_sep=","
+  done
   printf ']}\n'
   ;;
 loop)
@@ -3692,6 +3995,7 @@ guard)
   reboot
   ;;
 status)
+  snap_take   # it only looks: one read of the mount table and the package list serves every line below
   [ -e $REMOVED ] && echo "note: $REMOVED_MSG"
   echo "saved choices: $(migrate_choices "$(cat $V/choices 2>/dev/null)"); $(sh $D/tweaks.sh autostart)"
   dd=$(dead_daemons | tr -d '"' | sed 's/,/, /g'); [ -n "$dd" ] && echo "daemons:  not running: $dd (apply again to start them)"
@@ -3709,7 +4013,7 @@ status)
   echo "wearretry: $(wr_live && echo "on (OFF retry strategy honoured)" || echo off)"
   echo "weather:  flag $(grep -q "<SEC_FLOATING_FEATURE_$WX_KEY>[^<]*GENWEATHER" $FF && echo on || echo off), AI Core $(wx_stub && echo "stub $(wx_code)" || { wx_real && echo "Samsung $(dumpsys package $WX_PKG 2>/dev/null | grep -m1 -oE 'versionName=[^ ]+' | cut -d= -f2) at $(pm path $WX_PKG 2>/dev/null | head -1 | cut -d: -f2)" || echo none; }), live wallpaper app $(wx_live_off && echo disabled || echo enabled)"
   echo "settingssearch: $(bound /system/$SSI/SecSettingsIntelligence.apk && echo S24 || echo stock)"
-  echo "nowbriefnews: Samsung News $(pm path $SN_PKG >/dev/null 2>&1 && { sn_ver; sn_ok || echo " (turned off)"; } | tr -d '\n' || echo "not installed"), Now Brief $(case "$(pkg_state $NB_PKG)" in 2|3) echo "turned off" ;; '') echo missing ;; *) echo on ;; esac)"
+  echo "nowbriefnews: Samsung News $(pkg_has $SN_PKG && { sn_ver; sn_ok || echo " (turned off)"; } | tr -d '\n' || echo "not installed"), Now Brief $(case "$(pkg_state $NB_PKG)" in 2|3) echo "turned off" ;; '') echo missing ;; *) echo on ;; esac)"
   echo "callscreen: Language Core $(dumpsys package $LC_PKG 2>/dev/null | grep -m1 -oE 'versionName=[^ ]+' | cut -d= -f2)"
   h=$(TWEAKS=" $(migrate_choices "$(cat $V/choices 2>/dev/null)") "; helpers_off | awk '{gsub(/_/, " ", $2); printf "%s%s", (NR > 1 ? ", " : ""), $2}')
   [ -n "$h" ] && echo "helpers:  disabled: $h (Samsung's Deep sleeping apps; apply turns them back on, then take them off Settings > Battery > Background usage limits > Deep sleeping apps)"
