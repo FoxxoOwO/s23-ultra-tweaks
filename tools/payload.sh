@@ -74,9 +74,12 @@ printf '%s' "$lines" > "$OUTDIR/payloads-lines.txt"
 if [ $status = compare ]; then   # pinned, different bytes: compare the files with the published payload
   mkdir -p "$W/pub"
   for f in $files; do
-    dl "$PAYLOAD_URL/$f" "$W/pub/$f" || die "$f isn't in the payloads release"
+    # pinned (by hand, before CI built payloads) but never published: nothing to compare with; CI's line replaces the pin
+    dl "$PAYLOAD_URL/$f" "$W/pub/$f" || { status=unpublished; break; }
     [ "$(sha "$W/pub/$f")" = "$(pinned "$f")" ] || die "the published $f doesn't match its pin"
   done
+fi
+if [ $status = compare ]; then
   (cd "$W/pub" && python3 -I "$ROOT/tools/pack.py" manifest $files) > "$W/pub.txt"
   (cd "$OUTDIR" && python3 -I "$ROOT/tools/pack.py" manifest $files) > "$W/new.txt"
   if cmp -s "$W/pub.txt" "$W/new.txt"; then status=same-files
@@ -87,5 +90,6 @@ case $status in
   reproduced) echo "$PAYLOAD: byte-identical to its PAYLOADS pin" ;;
   same-files) echo "$PAYLOAD: the same files as the published payload (only the tarball differs)" ;;
   new)        echo "$PAYLOAD: not in PAYLOADS yet. Lines for device/tweaks.sh:"; cat "$OUTDIR/payloads-lines.txt" ;;
+  unpublished) echo "$PAYLOAD: pinned to other bytes, and not in the payloads release. Test this build, then replace the pin with:"; cat "$OUTDIR/payloads-lines.txt" ;;
   differs)    echo "::error::$PAYLOAD: the published payload isn't what $RECIPE builds"; exit 1 ;;
 esac
