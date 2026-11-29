@@ -429,6 +429,8 @@ klog() { ( dmesg ) 2>/dev/null || timeout 1 cat /dev/kmsg 2>/dev/null | sed 's/^
 # kf_ended T0 (the uptime, in seconds, when kfollow started), once it's back: back within 10 s means that source
 # doesn't work here. dmesg then gives way to /dev/kmsg, and when that ends at once too, twice in a row, nothing
 # is left (KF_DEAF=1). Each of the two leaves a line in KF_SAY for the caller to log; neither is said twice.
+# A follow that then lasts longer than 10 s clears KF_DEAF again (and says so), so one bad spell early in a boot
+# doesn't keep the callers on their one-try-a-minute wait for good.
 kf_pick() { if ( dmesg ) >/dev/null 2>&1; then KF_SRC=dmesg; else KF_SRC=kmsg; fi; }
 kfollow() {
   if [ "${KF_SRC:-dmesg}" = dmesg ]; then dmesg -W 2>/dev/null; return; fi
@@ -440,7 +442,10 @@ kfollow() {
 }
 kf_ended() {
   KF_SAY=""
-  [ $(( $(cut -d. -f1 /proc/uptime) - $1 )) -le 10 ] || { KF_QUICK=0; return 0; }
+  if [ $(( $(cut -d. -f1 /proc/uptime) - $1 )) -gt 10 ]; then
+    KF_QUICK=0; [ "${KF_DEAF:-0}" = 1 ] && { KF_DEAF=0; KF_SAY="the kernel log is being followed again"; }
+    return 0
+  fi
   if [ "${KF_SRC:-dmesg}" = dmesg ]; then KF_SRC=kmsg; KF_QUICK=0; KF_SAY="dmesg -W ended at once here; following /dev/kmsg instead"; return 0; fi
   KF_QUICK=$(( ${KF_QUICK:-0} + 1 ))
   [ $KF_QUICK = 2 ] && [ "${KF_DEAF:-0}" = 0 ] && { KF_DEAF=1; KF_SAY="the kernel log can't be followed from here (neither dmesg -W nor /dev/kmsg works)"; }
