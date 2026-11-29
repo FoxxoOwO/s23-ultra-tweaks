@@ -2699,15 +2699,12 @@ india_same() {
   if [ -n "$PRISM" ] && [ -d $PRISM ]; then
     set -- $(mnt_roots $PRISM); [ $# = 1 ] || return 1
     case "$1" in */run/prism) ;; *) return 1 ;; esac
-    # india_apply names the INS keystrings after the sales code as it reads then: the phone's own at the first
-    # apply of a boot, INS once the identity is set. Going by the name alone, the second apply of every boot found
-    # the first one's folder "different" and took everything off and on again (framework and mobile network
-    # restart). The folder is india's under either name, and stays as it was bound.
-    for f in $I/prism/*; do n=${f##*/}
-      case $n in
-        INS_keystrings.dat) is_k=0; for k in $PRISM/*_keystrings.dat; do cmp -s $f $k && { is_k=1; break; }; done; [ $is_k = 1 ] || return 1 ;;
-        *) cmp -s $f $PRISM/$n || return 1 ;;
-      esac
+    # the INS keystrings go under the sales code's name as it reads now, as india_apply would put them: the phone's
+    # own at the first apply of a boot, INS once the identity is set. So the first re-apply after the identity
+    # change makes the folder again (with INS_keystrings.dat) and restarts, as before; which name the phone reads
+    # after the identity change isn't checked on a phone.
+    for f in $I/prism/*; do n=${f##*/}; case $n in INS_keystrings.dat) n=${SC}_keystrings.dat ;; esac
+      cmp -s $f $PRISM/$n || return 1
     done
   fi
   return 0
