@@ -114,7 +114,7 @@ hideksu:c438dd27a76486855d01e74379e13b5d hideksu-c438dd27.tar.gz 0b3f9991d5cb3e4
 camerahdr camerahdr-S918WVLU8GZIF.tar.gz ed4d9be902918d1d014b91d3fd53cec42512f58744a398ec4e0888be04116bcc
 hdr2023 hdr2023-S918WVLU8GZIF.tar.gz 0f31937af2f04e2edcf1a2319298dfb97e3493aea558be6f3e0070fdb9b37eba
 audioeraser audioeraser-S918WVLU8GZIF.tar.gz a11d2868b3d8ba0121554ea2a31bb65256e0c141c6033c4e6ddb4770f4d11704
-fancam fancam-S928BXXS6EZK1-2.tar.gz df485c665978e8f2192fdc15cc6eb76dc908380772d19911971120c9b25240d6 https://github.com/FoxxoOwO/s23-ultra-tweaks/releases/download/payloads-S918WVLU8GZIF/fancam-S928BXXS6EZK1-2.tar.gz
+fancam fancam-S928BXXS6EZK1-2.tar.gz df485c665978e8f2192fdc15cc6eb76dc908380772d19911971120c9b25240d6 https://github.com/dtechterminal/s23-ultra-tweaks/releases/download/payloads-S918WVLU8GZIF/fancam-S928BXXS6EZK1-2.tar.gz
 colortone colortone-S918WVLU8GZIF.tar.gz 4be28f16e3631f1e377ecec9ad2b5b78d1abf8c6a9b971435c7ac12604f75e40
 galaxyai galaxyai-S918WVLU8GZIF.tar.gz 5619aaee7580b985df300dcfca1fadc56bc774f60ebb2af9db975876dfe01c0e
 settingssearch settingssearch-S918WVLU8GZIF.tar.gz bddfa32a08def256b7497730a0e7faecf7b1621655ce0cc85bec423843357042
@@ -1617,7 +1617,9 @@ audioeraser_bind() {
 # ("Network is empty"), so this uses a community TFLite shim instead: it runs the S23's own Photo Editor
 # HumanDetector.tflite and the five .dlc files are 16-byte placeholders. One 40-byte path in the S24
 # video engine is redirected to the shim. No APK is replaced, no signature check is disabled.
-FAN_LIBS="libcontextanalyzer_jni.media.samsung.so libmcactxanalyzer.so librefr.so libvhlgt.so libsnap_tfl.so libtflgpu.so c++.so g.so"
+# The SNAP->TFLite shim itself is built from src/snaptfl by CI and shipped in files/, not in the payload:
+# it dlopens the phone's libtensorflowlite_c.camera.samsung.so and its own person-detector model.
+FAN_LIBS="libcontextanalyzer_jni.media.samsung.so libmcactxanalyzer.so librefr.so libvhlgt.so"
 FAN_MCA=/data/local/tmp/mca
 FAN_OLD=/system/lib64/libmediacontextanalyzer.so
 FAN_NEW=/data/local/tmp/mca/libmcactxanalyzer.so
@@ -1633,8 +1635,10 @@ fancam_stage() {
   ff_set COMMON_CONFIG_AI_VERSION 20263
   # audioeraser_stage already queues this key; adding an absent tag twice would insert it twice.
   has audioeraser || ff_set AUDIO_CONFIG_MULTISOURCE_SEPARATOR '{FastScanning_6, SourceSeparator_4, Version_1.3.0}'
+  [ -f $D/files/libsnap_tfl.so ] || { log "fancam: no CI-built libsnap_tfl.so in files/; skipped"; return 1; }
   mkdir -p $FAN_MCA/models $R
   for f in $FAN_LIBS; do cp -f $PL/fancam/$f $FAN_MCA/ || return 1; done
+  cp -f $D/files/libsnap_tfl.so $FAN_MCA/ || return 1
   chmod 755 $FAN_MCA $FAN_MCA/models; chmod 644 $FAN_MCA/*.so
   chcon u:object_r:system_file:s0 $FAN_MCA $FAN_MCA/models $FAN_MCA/*.so 2>/dev/null || true
   for dlc in Locator Reid Detection Pose Keyword; do printf 'SNAPTFL_PLACEHLD' > $FAN_MCA/models/$dlc.dlc; done
