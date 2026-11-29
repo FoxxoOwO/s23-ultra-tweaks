@@ -51,8 +51,8 @@ V=${S23T_STATE:-/data/adb/s23tweaks}         # state: choices, logs, backups, au
 mkdir -p $V; L=$V/tweaks.log; R=$V/run
 [ -f $D/module.prop ] && MODULE=1 || MODULE=0
 APPLY_LOCK=/dev/s23tweaks_apply.lock         # /dev is tmpfs: locks never survive a reboot
-STAYS_TILL_REBOOT="airdrop wifi7 battery india callrec vulkan audioeraser hdr2023 colortone highlights tenbit galaxyai settingssearch hideksu profps"
-TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts"
+STAYS_TILL_REBOOT="airdrop wifi7 battery india callrec vulkan audioeraser fancam hdr2023 colortone highlights tenbit galaxyai settingssearch hideksu profps"
+TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser fancam colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts"
 GMS_MIN=261125000                            # Play services 26.11, the first with Mosey support
 # Firmware the AirDrop/Wi-Fi 7 kernel modules are checked against (one line each, read by customize.sh).
 # All are One UI 9 build GZIF on GKI kernel 34343818, and their whole Wi-Fi stack (cnss2, mhi, cfg80211,
@@ -100,7 +100,8 @@ AIR=$PL/airdrop                              # the airdrop/wifi7 download: kerne
 # $PAYLOAD_URL when it's picked: tweak, file, SHA-256. A tweak with several lines is one tar split into
 # parts (GitHub caps a file at 2 GB), joined on the phone. A copy in $V/dl/ (the installer can push one)
 # is used first. "tweak:md5" lines are per stock file: only the one whose md5 matches this phone's is
-# fetched (hideksu: one patched services.jar per stock services.jar, see hks_row).
+# fetched (hideksu: one patched services.jar per stock services.jar, see hks_row). A row may have a
+# 4th field with a full URL, for a payload hosted somewhere other than $PAYLOAD_URL (fancam).
 PAYLOAD_URL=https://github.com/dtechterminal/s23-ultra-tweaks/releases/download/payloads-S918WVLU8GZIF
 PAYLOADS="airdrop airdrop-S918WVLU8GZIF-2.tar.gz deed1ee54334dbbf6086d2aa0d194183006826913a662900377f3760d7966e1c
 logvideo logvideo-luts.tar.gz ed688855d75d9ff964a2f9f904cb7189b6adb897940fb61fe3a4c8049c73ecbe
@@ -110,6 +111,7 @@ hideksu:c438dd27a76486855d01e74379e13b5d hideksu-c438dd27.tar.gz 0b3f9991d5cb3e4
 camerahdr camerahdr-S918WVLU8GZIF.tar.gz ed4d9be902918d1d014b91d3fd53cec42512f58744a398ec4e0888be04116bcc
 hdr2023 hdr2023-S918WVLU8GZIF.tar.gz 0f31937af2f04e2edcf1a2319298dfb97e3493aea558be6f3e0070fdb9b37eba
 audioeraser audioeraser-S918WVLU8GZIF.tar.gz a11d2868b3d8ba0121554ea2a31bb65256e0c141c6033c4e6ddb4770f4d11704
+fancam fancam-S928BXXS6EZK1-2.tar.gz df485c665978e8f2192fdc15cc6eb76dc908380772d19911971120c9b25240d6 https://github.com/FoxxoOwO/s23-ultra-tweaks/releases/download/payloads-S918WVLU8GZIF/fancam-S928BXXS6EZK1-2.tar.gz
 colortone colortone-S918WVLU8GZIF.tar.gz 4be28f16e3631f1e377ecec9ad2b5b78d1abf8c6a9b971435c7ac12604f75e40
 galaxyai galaxyai-S918WVLU8GZIF.tar.gz 5619aaee7580b985df300dcfca1fadc56bc774f60ebb2af9db975876dfe01c0e
 settingssearch settingssearch-S918WVLU8GZIF.tar.gz bddfa32a08def256b7497730a0e7faecf7b1621655ce0cc85bec423843357042
@@ -1606,6 +1608,53 @@ audioeraser_bind() {
   log "audioeraser: S24 video editor engine, sound-separation libraries and models on"
 }
 
+# My FanCam (issue #48). Gallery 16.0 already has the button: it needs One UI 9, AI version >= 20263,
+# SourceSeparator and MMFW_SUPPORT_TARGET_TRACKING. The editor then dlopens libmediacontextanalyzer.so,
+# which the S23 hasn't got. The S24 lib's models are compiled for SM8650 and make the S23's DSP reset
+# ("Network is empty"), so this uses a community TFLite shim instead: it runs the S23's own Photo Editor
+# HumanDetector.tflite and the five .dlc files are 16-byte placeholders. One 40-byte path in the S24
+# video engine is redirected to the shim. No APK is replaced, no signature check is disabled.
+FAN_LIBS="libcontextanalyzer_jni.media.samsung.so libmcactxanalyzer.so librefr.so libvhlgt.so libsnap_tfl.so libtflgpu.so c++.so g.so"
+FAN_MCA=/data/local/tmp/mca
+FAN_OLD=/system/lib64/libmediacontextanalyzer.so
+FAN_NEW=/data/local/tmp/mca/libmcactxanalyzer.so
+FAN_HUMAN=/system/etc/style_transfer/db/12-26_PhotoEditor_StyleTransfer_v1.0.0_HumanDetector.tflite
+fancam_stage() {
+  pl_check fancam $FAN_LIBS || return 1
+  pl_check audioeraser $VE || { log "fancam: needs the Audio Eraser download for the video engine; skipped"; return 1; }
+  [ -f $FAN_HUMAN ] || { log "fancam: no HumanDetector.tflite on the phone; skipped"; return 1; }
+  [ -f /system/lib64/libsavscmn.so ] || { log "fancam: no libsavscmn.so on the phone; skipped"; return 1; }
+  ff_set MMFW_SUPPORT_TARGET_TRACKING TRUE
+  ff_set MMFW_SUPPORT_MEDIA_CONTEXT_ANALYZER TRUE
+  ff_set MMFW_CONFIG_MEDIA_CONTEXT_ANALYZER_CORE NPU
+  ff_set COMMON_CONFIG_AI_VERSION 20263
+  # audioeraser_stage already queues this key; adding an absent tag twice would insert it twice.
+  has audioeraser || ff_set AUDIO_CONFIG_MULTISOURCE_SEPARATOR '{FastScanning_6, SourceSeparator_4, Version_1.3.0}'
+  mkdir -p $FAN_MCA/models $R
+  for f in $FAN_LIBS; do cp -f $PL/fancam/$f $FAN_MCA/ || return 1; done
+  chmod 755 $FAN_MCA $FAN_MCA/models; chmod 644 $FAN_MCA/*.so
+  chcon u:object_r:system_file:s0 $FAN_MCA $FAN_MCA/models $FAN_MCA/*.so 2>/dev/null || true
+  for dlc in Locator Reid Detection Pose Keyword; do printf 'SNAPTFL_PLACEHLD' > $FAN_MCA/models/$dlc.dlc; done
+  chmod 644 $FAN_MCA/models/*.dlc
+  chcon u:object_r:system_file:s0 $FAN_MCA/models/*.dlc 2>/dev/null || true
+  # Redirect the one path in the working S24 video engine; both strings are 40 bytes.
+  cp -f $PL/audioeraser/$VE $R/fancam-ve.so || return 1
+  off=$(LC_ALL=C grep -abo "$FAN_OLD" $R/fancam-ve.so | head -1 | cut -d: -f1)
+  [ -n "$off" ] || { log "fancam: the video engine has no MCA path to patch; skipped"; return 1; }
+  printf '%s' "$FAN_NEW" | dd of=$R/fancam-ve.so bs=1 seek=$off conv=notrunc 2>/dev/null
+  grep -aq "$FAN_NEW" $R/fancam-ve.so || { log "fancam: couldn't patch the video engine; skipped"; return 1; }
+  chmod 644 $R/fancam-ve.so; chcon u:object_r:system_lib_file:s0 $R/fancam-ve.so 2>/dev/null || true
+  return 0
+}
+fancam_bind() {
+  bind_file $PL/fancam/libcontextanalyzer_jni.media.samsung.so /system/lib64/libcontextanalyzer_jni.media.samsung.so system_lib_file || true
+  # audioeraser_bind already mounted the engine; replace that bind (bind_file skips equal sizes).
+  umount /system/lib64/$VE 2>/dev/null || true
+  mount -o bind,ro $R/fancam-ve.so /system/lib64/$VE || { log "fancam: couldn't bind the patched video engine"; return 1; }
+  am force-stop com.sec.android.app.vepreload 2>/dev/null || true
+  log "fancam: My FanCam runtime shim on (TFLite person detection; tracking is rougher than stock)"
+}
+
 # Adaptive Color Tone (Settings > Display). Samsung compiled the S23's Settings to report it as
 # unsupported (SecEADPreferenceController.getAvailabilityStatus() returns 3): patch that byte in a RAM
 # copy of Settings, and add the S24's colour-tone service (com.samsung.android.sead), which drives the
@@ -1880,9 +1929,10 @@ payload_fetch() {
     parts=""; ok=1
     for f in $(echo "$PAYLOADS" | awk -v k=$k '$1 == k {print $2}'); do
       sum=$(echo "$PAYLOADS" | awk -v f=$f '$2 == f {print $3}'); z=$V/dl/$f
+      url=$(echo "$PAYLOADS" | awk -v f=$f '$2 == f && NF >= 4 {print $4; exit}')
       if [ "$(sha256sum $z 2>/dev/null | cut -d' ' -f1)" != "$sum" ]; then
         log "$t: downloading $f"
-        rm -f $z; dl "$PAYLOAD_URL/$f" $z.part && mv $z.part $z || { rm -f $z.part; log "$t: download failed (no internet?); skipped"; ok=0; break; }
+        rm -f $z; dl "${url:-$PAYLOAD_URL/$f}" $z.part && mv $z.part $z || { rm -f $z.part; log "$t: download failed (no internet?); skipped"; ok=0; break; }
         [ "$(sha256sum $z | cut -d' ' -f1)" = "$sum" ] || { rm -f $z; log "$t: $f doesn't match its checksum; skipped"; ok=0; break; }
       fi
       parts="$parts $z"
@@ -1908,6 +1958,7 @@ payload_apply() {
   has camerahdr && camerahdr_stage && ran=0
   has hdr2023 && hdr2023_check && { ran=0; h23=1; }
   has audioeraser && audioeraser_stage && { ran=0; ae=1; }
+  has fancam && fancam_stage && { ran=0; fc=1; }
   has colortone && colortone_stage && { ran=0; ct=1; }
   has highlights && { ran=0; nh=1; }
   has galaxyai && galaxyai_stage && { ran=0; gai=1; }
@@ -1915,6 +1966,7 @@ payload_apply() {
   layers_mount
   [ "${h23:-0}" = 1 ] && hdr2023_bind
   [ "${ae:-0}" = 1 ] && audioeraser_bind
+  [ "${fc:-0}" = 1 ] && fancam_bind   # after audioeraser_bind: replaces its video-engine bind
   return $ran   # the APKs are bound later, by apk_binds
 }
 # An app whose APK is swapped crashes if it starts before the framework restart: Android still has the
@@ -2671,6 +2723,13 @@ why_not() {
     videosoftening|afcontrol|aelimit) grep -q '</SecFloatingFeatureSet>' $FF 2>/dev/null || echo "this firmware's $FF can't be edited" ;;
     tenbit) [ -f $TB_LIB ] || echo "this phone has no $TB_LIB" ;;
     wearretry) [ -x $AIR/sqlite3 ] || echo "needs the AirDrop download (its sqlite3 sets the flag): pick AirDrop, apply, then pick this" ;;
+    fancam)
+      case "$model" in SM-S918*) ;; *) echo "only the S23 Ultra's Gallery 16.0 has the My FanCam code"; return ;; esac
+      sep=$(getprop ro.build.version.sep 2>/dev/null)
+      [ "${sep:-0}" -ge 180000 ] || echo "needs One UI 9 (this phone reports ${sep:-unknown})"
+      [ -f $FAN_HUMAN ] || { echo "no $FAN_HUMAN (the detector the shim uses)"; return; }
+      [ -f /system/lib64/libsavscmn.so ] || { echo "no /system/lib64/libsavscmn.so"; return; }
+      [ -f /system/lib64/libsnap_aidl.snap.samsung.so ] || echo "no Samsung SNAP client library" ;;
     # an older version's patched SystemUI still mounted (an upgrade before a reboot) hides the stock md5; it was
     # built for this phone's stock SystemUI and rows are only ever added, so it counts; cw_apply swaps it
     chargewatts) [ -n "$(cw_row)" ] || cw_ours $SYSUI || echo "this phone's SystemUI (md5 $(md5 $SYSUI)) isn't one a patch was made from, checked by MD5 (so far $(echo "$CW_ROWS" | awk '$1 == "systemui" {print $5}' | tr '\n' ',' | sed 's/,$//; s/,/, /g')'s); tools/chargewatts/build.sh can make one" ;;
@@ -2746,6 +2805,8 @@ is_on() {
     vulkan) [ "$(getprop debug.hwui.renderer)" = skiavk ] ;;
     camerahdr) grep -q 'mfhdr.arcsoft.v4' $FF 2>/dev/null && [ -f /system/lib64/liblow_light_hdr.arcsoft.so ] ;;
     audioeraser) [ -f /system/etc/fastScanner.tflite ] ;;
+    fancam) bound /system/lib64/libcontextanalyzer_jni.media.samsung.so && bound /system/lib64/$VE &&
+      grep -aq "$FAN_NEW" /system/lib64/$VE 2>/dev/null && [ -f $FAN_MCA/libsnap_tfl.so ] ;;
     hdr2023) bound /system/lib64/libae_bracket_hdr.arcsoft.so && bound /system/lib64/libhybrid_high_dynamic_range.arcsoft.so ;;
     colortone) sm=$(md5sum $SETTINGS | cut -d' ' -f1); set -- $(ead_row); [ "$sm" = "${3:-none}" ] || [ "$sm" = "$(nh_row | cut -d' ' -f5)" ] ;;
     tenbit) bound $TB_LIB && [ "$(md5 $TB_LIB)" = "$(md5 $V/tenbit.so)" ] ;;
@@ -3042,6 +3103,7 @@ status)
   echo "profps: $(is_on profps && echo on || echo off), Camera $(bound $CAM_APK && echo patched || echo stock), 10x $(cam24_profps_on && echo "unhidden at 25/48/50 fps" || echo hidden)"
   echo "uhd60lenses: $(is_on uhd60lenses && echo "on (0.6x/1x/3x/10x at UHD 60)" || echo off)"
   echo "audioeraser: $([ -f /system/etc/fastScanner.tflite ] && echo on || echo off), engine $(same_size /system/lib64/$VE $PL/audioeraser/$VE && echo S24 || echo stock)"
+  echo "fancam: $(is_on fancam && echo on || echo off), shim $([ -f $FAN_MCA/libsnap_tfl.so ] && echo staged || echo none), engine $(grep -aq "$FAN_NEW" /system/lib64/$VE 2>/dev/null && echo patched || echo stock)"
   echo "colortone: Settings $(bound $SETTINGS && echo patched || echo stock), service $([ -f /system/priv-app/$EAD/$EAD.apk ] && echo on || echo off)"
   echo "galaxyai: $(for p in $GAI_APPS; do n=${p#*/}; printf '%s=%s ' $n "$(same_size /system/$p/$n.apk $PL/galaxyai/$n.apk && echo S24 || echo stock)"; done)C2PA=$(same_size $C2PA $D/files/libC2paDps-shim.so && echo shim || echo stock)"
   echo "chargewatts: $(if cw_on; then echo "lock screen on, AOD $(cw_aod_on && echo on || { [ -n "$(cw_rowof aod "$(aod_apk)")" ] && echo "off (apply again)" || echo "off (this Always On Display version isn't one the patch was made for)"; })"; elif [ -n "$(cw_row)" ]; then echo off; else echo "not available for this SystemUI"; fi)"
@@ -3095,6 +3157,7 @@ cleanup)
   rambler_off && say "rambler: Gboard's flag overrides restored"
   natroam_off && say "natroam: carrier config overrides removed (national roaming shows again after the next reboot)"
   rm -f /dev/s23tweaks_efstool
+  rm -rf $FAN_MCA $R/fancam-ve.so
   rm -f /data/adb/service.d/s23tweaks.sh
   cd /; rm -rf $V
   say "done; the next reboot removes what's still mounted"
