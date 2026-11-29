@@ -2123,6 +2123,19 @@ helpers_wake() {
 
 # fsz FILE: its size for a log line, "12 MB" (by awk: over 2 GB is too big for the shell's own arithmetic)
 fsz() { stat -c %s "$1" 2>/dev/null | awk '{ if ($1 >= 1048576) printf "%d MB", $1 / 1048576; else printf "%d KB", $1 / 1024 }'; }
+# cs_room: is there room for callscreen's download? It wants 7 GB free: the 3.1 GB download, the same again
+# unpacked, and the install. What's already downloaded (whole files and parts; in KB, summed by awk) no longer
+# needs room, and with the unpacked copy there nothing is downloaded (callscreen_apply checks the room to
+# install). why_not and payload_fetch both ask here, so they agree: a tweak why_not leaves out for want of room
+# loses the part payload_fetch kept for it, and its download would start over.
+cs_room() {
+  cs_free=$(df -k /data | awk 'NR == 2 {print $4}')
+  [ "${cs_free:-0}" -ge 7340032 ] && return 0
+  [ -e $PL/callscreen/.sha256 ] &&
+    [ "$(cat $PL/callscreen/.sha256)" = "$(echo "$PAYLOADS" | awk '$1 == "callscreen" {print $3}' | tr '\n' ' ' | sed 's/ $//')" ] && return 0
+  cs_here=$(for f in $(echo "$PAYLOADS" | awk '$1 == "callscreen" {print $2}'); do stat -c %s $V/dl/$f $V/dl/$f.part 2>/dev/null; done | awk '{ s += $1 } END { printf "%d", s / 1024 }')
+  [ "${cs_free:-0}" -ge $((7340032 - cs_here)) ]
+}
 # payload_fetch: download and unpack the files of each picked tweak that has them, unless the
 # unpacked copy already matches the pinned checksum. A failed download skips that tweak, not the rest.
 # dl <url> <file>: curl if the phone has it, else KernelSU's busybox wget. A server that doesn't answer in 20 s
@@ -2130,6 +2143,8 @@ fsz() { stat -c %s "$1" 2>/dev/null | awk '{ if ($1 >= 1048576) printf "%d MB", 
 # and more). curl carries on from what <file> already holds, so a big download that broke off isn't started
 # over, here or at the next apply. Returns 0: complete. 1: failed, what arrived is worth keeping. 2: failed and
 # <file> is no use (the server has nothing after it, so it's whole but wrong; or wget, which starts over anyway).
+# 3: curl couldn't write <file> (the phone's storage is full): what arrived is the last of the free space, so
+# it must not be kept, and trying again is no use.
 dl() {
   if command -v curl >/dev/null; then
     dl_n=0
@@ -2138,7 +2153,7 @@ dl() {
       dl_c=$(curl -fsSL -C - --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" -w '%{http_code}' "$1"); dl_r=$?
       # it can't continue from there: the server has nothing after what <file> holds (HTTP 416, which curl
       # counts as a success when carrying on), or doesn't do ranges
-      case "$dl_r:$dl_c" in 33:*|36:*|*:416) return 2 ;; esac
+      case "$dl_r:$dl_c" in 33:*|36:*|*:416) return 2 ;; 23:*) return 3 ;; esac
       [ $dl_r = 0 ] && return 0
       dl_n=$((dl_n + 1)); [ $dl_n -ge 3 ] && return 1
       # try again when it timed out or the server said to (what curl --retry did), or when some of it came;
@@ -2173,10 +2188,7 @@ payload_fetch() {
     mkdir -p $V/dl
     files=$(echo "$PAYLOADS" | awk -v k=$k '$1 == k {print $2}')
     for f in $files; do pf_parts="$pf_parts $f.part"; done
-    # (what's already downloaded, whole files and parts, no longer needs room: in KB, summed by awk)
-    [ $t = callscreen ] && here=$(for f in $files; do stat -c %s $V/dl/$f $V/dl/$f.part 2>/dev/null; done | awk '{ s += $1 } END { printf "%d", s / 1024 }') &&
-      [ "$(df -k /data | awk 'NR == 2 {print $4}')" -lt $((7340032 - here)) ] &&
-      { log "$t: needs 7 GB free on the phone for its download; skipped"; continue; }
+    [ $t = callscreen ] && ! cs_room && { log "$t: needs 7 GB free on the phone for its download; skipped"; continue; }
     parts=""; ok=1
     for f in $files; do
       sum=$(echo "$PAYLOADS" | awk -v f=$f '$2 == f {print $3}'); z=$V/dl/$f
@@ -2191,6 +2203,9 @@ payload_fetch() {
           if [ $dr = 0 ] && mv $z.part $z; then :
           elif [ $dr = 2 ] && [ $had = 1 ]; then
             rm -f $z.part; log "$t: the part of $f already here can't be carried on from; the next apply downloads it from the start; skipped"; ok=0; break
+          elif [ $dr = 3 ]; then
+            # (the part first: it holds the space the log line needs)
+            rm -f $z.part; log "$t: download failed: no room on the phone for it (free some space and apply again); skipped"; ok=0; break
           else
             [ $dr = 1 ] || rm -f $z.part
             log "$t: download failed (no internet?); skipped$([ -s $z.part ] && echo " (the part that arrived is kept for the next apply)")"; ok=0; break
@@ -3142,7 +3157,7 @@ why_not() {
       [ "$(getprop persist.radio.multisim.config)" = dsds ] || echo "needs a dual-SIM phone in dual standby (DSDS) mode" ;;
     nowbriefnews) pm path $NB_PKG >/dev/null 2>&1 || echo "this phone has no Now Brief ($NB_PKG)" ;;
     callscreen)
-      [ "${lcv:-0}" -ge 400000000 ] 2>/dev/null || [ "$(df -k /data | awk 'NR == 2 {print $4}')" -ge 7340032 ] ||
+      [ "${lcv:-0}" -ge 400000000 ] 2>/dev/null || cs_room ||
         echo "needs about 7 GB free on the phone for its 3.1 GB download" ;;
   esac
 }
@@ -3245,7 +3260,11 @@ apply)
   # Without its download (payload_fetch says why it didn't come) the driver swap would take Wi-Fi down, find no
   # module to load and stop the whole apply: leave airdrop out, and wifi7 with it, and go on with the rest.
   if has airdrop && ! { [ -s $AIR/kiwi_v2.ko ] && [ -s $AIR/mhifix.ko ] && [ -s $AIR/moseyrun ]; }; then
-    log "airdrop: skipped: its files aren't on the phone (the download line above says why); apply again once the phone is online"
+    # A copy still marked as current (a file deleted by hand, or left empty when the phone went down right after
+    # the unpack) is never downloaded again, and this would be said at every apply: take the mark off.
+    if [ -e $AIR/.sha256 ]; then
+      rm -f $AIR/.sha256; log "airdrop: skipped: some of its files are missing or empty; apply again to download them again"
+    else log "airdrop: skipped: its files aren't on the phone (the download line above says why); apply again once the phone is online"; fi
     has wifi7 && log "wifi7: skipped: needs airdrop (the S24 Wi-Fi driver)"
     unpick airdrop; unpick wifi7
   fi
