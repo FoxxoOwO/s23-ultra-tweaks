@@ -1,0 +1,113 @@
+# Builds the module from source. Contributors send source and patches; the binaries and APKs the module
+# ships are built here (tools/ci-build.sh) and checked against the committed copies, and a version tag
+# gets the zip built from them. Pull requests also run the contribution policy (tools/ci-policy.sh).
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  NDK_VERSION: 28.2.13676358   # with build-tools 37.0.0 and JDK 27: the committed device/files copies, byte for byte
+
+jobs:
+  policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Contributor pull requests carry source, not binaries
+        run: tools/ci-policy.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.repo.full_name != github.repository }}"
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '27'
+      - name: Install the Android NDK and SDK
+        # a clean SDK root, so the build scripts can't pick up other preinstalled build-tools or platforms
+        run: |
+          sdkm="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"; root=$RUNNER_TEMP/sdk
+          yes | "$sdkm" --sdk_root="$root" --licenses > /dev/null || true
+          "$sdkm" --sdk_root="$root" --install "ndk;$NDK_VERSION" "build-tools;37.0.0" "platforms;android-37.0" > /dev/null
+          echo "NDK=$root/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$root" >> "$GITHUB_ENV"
+      - name: Install the APK signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "No signing key (pull requests from forks get no secrets): the APKs aren't built."; exit 0; }
+          mkdir -p ~/.android && printf '%s' "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+      - name: Build from source and compare with the committed copies
+        run: tools/ci-build.sh "${{ github.event.pull_request.base.sha }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries
+          path: |
+            device/files/hidemnt
+            device/files/omcdec
+            device/files/efstool
+            device/files/libC2paDps-shim.so
+            device/files/aicore-stub.apk
+            device/files/aodbright.apk
+          if-no-files-found: error
+
+  module:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: binaries
+          path: device/files
+      - name: Build the module zip
+        run: bash module/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: module-zip
+          path: out/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: module
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: module-zip
+          path: out
+      - name: Attach the zip to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(sed -n 's/^version=//p' module/module.prop | head -n 1)
+          [ "$ver" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, but module/module.prop says $ver"; exit 1; }
+          z=out/s23-ultra-tweaks-$ver.zip
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$z" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$z" --draft --title "$GITHUB_REF_NAME" \
+              --notes "Built by CI from $GITHUB_SHA. Add the changelog, then publish."
+          fi
