@@ -100,7 +100,7 @@ All ten camera tweaks added in this fork — frame-rate unlocks (24 fps, the ext
   - Works on: firmware S918WVLU8GZIF (34 MB download)
 - 🎬 **42 · My FanCam**: Gallery → video → ✦ AI button → My FanCam: pick one person in the clip and export a 9:16, 1:1 or 3:4 video that follows them. The S23's Gallery already has the button behind three feature flags; the video editor then needs Samsung's person-tracking engine, which the S23 doesn't ship. The S24's version only has models precompiled for its own chip and makes the S23's AI processor reset, so this uses a TFLite shim and the S23's own Photo Editor person detector — detection and tracking are rougher than on an S24 and it can follow the wrong person. Needs Audio Eraser (picked automatically); nothing is written to a partition and a reboot undoes it · `fancam`
   - Works on: One UI 9 with Gallery 16.0.00.36 or newer (5 MB download)
-- 🔎 **26 · Settings search** bar from the S24. Natural-language answers stay off (they need Samsung's Semantic Search Core 4.x) · `settingssearch`
+- 🔎 **26 · Settings search** bar from the S24. Natural-language answers stay off: even after installing Samsung Semantic Core, its embeddings come from an NPU model built for another chip, so the S23 can't index them · `settingssearch`
   - Works on: firmware S918WVLU8GZIF (10 MB download)
 - 📞 **27 · Call screening** in the Phone app: screening, greeting, voice messages and the AI summary work. **Stays after a reboot** · `callscreen`
   - Works on: firmware S918WVLU8GZIF (3.1 GB download, about 7 GB free while it installs)
@@ -330,8 +330,11 @@ it's kept in `/data/adb/s23tweaks/payload/` so it isn't downloaded again.
   Galaxy Store update of Personal Data Intelligence; after a reboot without it, Galaxy Store offers the
   update again.
 - **settingssearch**: binds the S24's Settings search app (same Samsung signature) over the S23's. The
-  new search bar shows; the natural-language answers stay off, because they need Samsung's Semantic
-  Search Core 4.x and both phones ship only a 1.0 placeholder.
+  new search bar shows; natural-language answers stay off. They need the separate Samsung Semantic Core
+  app (`com.samsung.android.ssco`), which the S23 doesn't ship. Installing it does unlock the feature
+  gate, but its embeddings come from an NPU model compiled for a different chip (SM8650 or Exynos), so
+  indexing never finishes on the S23 and there is no CPU fallback. Only an SM8550 build of Semantic Core
+  would help; none is published. See AGENTS.md → Known dead ends.
 
 <a id="call-screening"></a>
 
