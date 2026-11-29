@@ -303,8 +303,10 @@ choose() {
   done
   [ -n "$sel" ] || { bad="none of that is available on this phone"; return 1; }
   case " $sel " in *" india "*) s2=""; for x in $sel; do if [ "$x" != callrec ]; then s2="$s2 $x"; fi; done; sel=$s2 ;; esac   # india carries call recording
-  case " $sel " in *" wifi7 "*) case " $sel " in *" airdrop "*) ;; *) info "wifi7 runs on the AirDrop Wi-Fi driver, so airdrop is added too."; sel="airdrop $sel" ;; esac ;;
-  case " $sel " in *" fancam "*) case " $sel " in *" audioeraser "*) ;; *) info "My FanCam rides on Audio Eraser's video engine, so audioeraser is added too."; sel="audioeraser $sel" ;; esac ;; esac
+  case " $sel " in
+    *" wifi7 "*) case " $sel " in *" airdrop "*) ;; *) info "wifi7 runs on the AirDrop Wi-Fi driver, so airdrop is added too."; sel="airdrop $sel" ;; esac ;;
+    *" fancam "*) case " $sel " in *" audioeraser "*) ;; *) info "My FanCam rides on Audio Eraser's video engine, so audioeraser is added too."; sel="audioeraser $sel" ;; esac ;;
+  esac
   sel=$(echo $sel)
 }
 picked=""
