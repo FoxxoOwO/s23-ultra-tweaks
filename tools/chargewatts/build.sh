@@ -10,9 +10,10 @@
 #             one in ChargingNotification$show$1.run() (noticehook.py), the charging notification's text, and one
 #             in WifiRepositoryImpl.toWifiNetworkModel() (wifihook.py), the Wi-Fi 7 status icon (wifi7icon tweak)
 #   aod:      the AOD's time-to-full line (aodhook.py); AOD runs as a plugin inside SystemUI's process
-# Each hook's helper (S23Watts, S23Wifi7) is self-gated on a flag the module writes per the user's picks, so one
-# patched SystemUI serves both the chargewatts and wifi7icon tweaks and either can be off.
-# plus S23Watts in a new classes<N>.dex. The patched APK keeps every stock byte up to the APK Signing Block
+# The three SystemUI hooks call S23Wifi7, which checks a flag the module writes for each tweak, so one patched
+# SystemUI serves both the chargewatts and wifi7icon tweaks and either can be off. The AOD hook calls S23Watts
+# directly and has no flag: without chargewatts the module takes the patched AOD copy off instead.
+# The helpers (S23Wifi7 and S23Watts for systemui, S23Watts for aod) go in a new classes<N>.dex. The patched APK keeps every stock byte up to the APK Signing Block
 # (mkapk.py), so the payload is just the tail: the phone rebuilds it as head -c <keep> stock + tail, checks the md5.
 # Writes into <outdir>, under the names the phone reads: SystemUI.apk/.tail/.row for systemui, and
 # AOD-<patched md5>.apk/.tail/.row for aod (several AOD builds live side by side), plus a .buildinfo naming the
