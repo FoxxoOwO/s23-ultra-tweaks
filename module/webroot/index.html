@@ -105,7 +105,11 @@ main.wrap-main { padding-bottom: calc(var(--tray-h) + 24px); }
 .cat + .cat { margin-top: 26px; }
 .group { background: var(--panel); border-radius: var(--r-group); overflow: hidden; }
 .item + .item { border-top: 1px solid var(--line); }
-.item-main { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; padding: 14px 18px 14px 20px; }
+.item-main { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 14px; align-items: center; padding: 14px 18px 14px 16px; }
+/* a feature's icon: a white line drawing on its category's colour, as in Samsung's Settings */
+.ico { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--tint, var(--accent)); align-self: start; margin-top: 2px; }
+.ico svg { width: 22px; height: 22px; stroke: #fff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.item.off .ico { opacity: .4; }
 .item-text {
   display: block; min-width: 0; text-align: left; background: none; border: 0; padding: 2px 0; margin: 0;
   cursor: pointer; border-radius: 8px;
@@ -113,7 +117,7 @@ main.wrap-main { padding-bottom: calc(var(--tray-h) + 24px); }
 .item-name { display: block; font-size: 17px; font-weight: 500; line-height: 1.3; }
 .item-desc { display: block; font-size: 14px; color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; }
 .item.off .item-name, .item.off .item-desc { opacity: .55; }
-.item-state { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 13px; }
+.item-state { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 13px; }
 .item-state:empty { display: none; }
 .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 .state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
@@ -126,7 +130,7 @@ main.wrap-main { padding-bottom: calc(var(--tray-h) + 24px); }
 .state.unavail::before { background: transparent; border: 1.5px solid currentColor; width: 7px; height: 7px; }
 .tag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--muted-fill); color: var(--ink-2); }
 .tag.exp { background: var(--caution-wash); color: var(--caution); }
-.why { grid-column: 1 / -1; color: var(--ink-2); font-size: 13.5px; }
+.why { grid-column: 2 / -1; color: var(--ink-2); font-size: 13.5px; }
 
 .switch {
   -webkit-appearance: none; appearance: none; flex: none; position: relative; margin: 0;
@@ -143,7 +147,7 @@ main.wrap-main { padding-bottom: calc(var(--tray-h) + 24px); }
 .switch:disabled { opacity: .4; cursor: default; }
 .switch-hit { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
 
-.more { padding: 0 20px 18px; display: grid; gap: 10px; font-size: 14px; }
+.more { padding: 0 20px 18px 70px; display: grid; gap: 10px; font-size: 14px; }
 .more dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; }
 .more dt { color: var(--ink-2); }
 .more dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -157,9 +161,11 @@ main.wrap-main { padding-bottom: calc(var(--tray-h) + 24px); }
 .help p { margin: 0; font-size: 15px; color: var(--ink-2); }
 details.adv { margin-top: 12px; background: var(--panel); border-radius: var(--r-group); }
 details.adv > summary { padding: 16px 20px; min-height: 52px; }
-.adv-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; padding: 14px 20px; border-top: 1px solid var(--line); }
+.adv-row { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 14px; align-items: center; padding: 14px 20px; border-top: 1px solid var(--line); }
 .adv-row .item-desc { font-size: 13.5px; }
-.adv-row details { grid-column: 1 / -1; }
+.adv-row details { grid-column: 2 / -1; }
+.adv-row .ico, .help .ico { --tint: #6b7280; }
+.help-head { display: flex; align-items: center; gap: 14px; }
 details.sub > summary { padding: 0; min-height: 44px; color: var(--accent); font-weight: 600; }
 summary { display: flex; align-items: center; cursor: pointer; font-weight: 500; list-style: none; }
 summary::-webkit-details-marker { display: none; }
@@ -175,11 +181,11 @@ details[open] > summary::after { content: "Hide"; }
   pointer-events: auto; max-width: 448px; margin: 0 auto; background: var(--panel); box-shadow: var(--tray-shadow);
   border-radius: 28px; padding: 16px 16px 14px 20px; display: grid; gap: 10px;
 }
-.tray-sentence { font-size: 17px; line-height: 1.35; font-weight: 500; margin: 0; text-wrap: pretty; }
+.tray-sentence { font-size: 16px; max-height: min(14vh, 110px); overflow-y: auto; line-height: 1.35; font-weight: 500; margin: 0; text-wrap: pretty; }
 .tray-sentence .verb-on { color: var(--accent); }
 .tray-sentence .verb-off { color: var(--danger); }
 .tray[data-idle="true"] .tray-sentence { font-size: 15px; color: var(--ink-2); font-weight: 400; }
-.tray-effects { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 14px; color: var(--ink-2); max-height: 28vh; overflow-y: auto; }
+.tray-effects { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 13.5px; line-height: 1.35; color: var(--ink-2); max-height: min(16vh, 120px); overflow-y: auto; }
 .tray-effects:empty { display: none; }
 .tray-effects li { display: flex; gap: 8px; }
 .tray-effects li::before { content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-2); margin-top: 8px; }
@@ -335,7 +341,7 @@ details.logbox > summary { padding: 16px 20px; min-height: 52px; }
     <div class="group" id="no-match" hidden><div class="empty" id="no-match-text"></div></div>
 
     <section class="help" aria-labelledby="help-h">
-      <h2 id="help-h">Something not working?</h2>
+      <div class="help-head"><span class="ico" data-icon="help"></span><h2 id="help-h">Something not working?</h2></div>
       <p>Make a bug report right after it happens (within an hour or so). The module keeps a log of the last hour or more, so you don't need to record anything first. Attach the file to a GitHub issue or the XDA thread.</p>
       <div><button class="btn primary" id="report" type="button">Make a bug report</button></div>
     </section>
@@ -343,6 +349,7 @@ details.logbox > summary { padding: 16px 20px; min-height: 52px; }
     <details class="adv" id="adv">
       <summary>More options</summary>
       <div class="adv-row">
+        <span class="ico" data-icon="restart"></span>
         <div>
           <div class="item-name" id="as-label">Turn features back on after a restart</div>
           <div class="item-desc" id="as-desc">Re-applies your last applied picks about a minute after the phone starts.</div>
@@ -351,18 +358,22 @@ details.logbox > summary { padding: 16px 20px; min-height: 52px; }
         <label class="switch-hit"><input type="checkbox" role="switch" class="switch" id="autostart" aria-labelledby="as-label" aria-describedby="as-desc persist-hint"></label>
       </div>
       <div class="adv-row">
+        <span class="ico" data-icon="restart"></span>
         <div><div class="item-name">Check again</div><div class="item-desc">Reads what's on from the phone again.</div></div>
         <button class="btn" id="refresh" type="button">Refresh</button>
       </div>
       <div class="adv-row">
+        <span class="ico" data-icon="share"></span>
         <div><div class="item-name">Record an AirDrop test</div><div class="item-desc">Records one share with an Apple device, then says how far it got.</div></div>
         <button class="btn" id="airdroptest" type="button">Start</button>
       </div>
       <div class="adv-row">
+        <span class="ico" data-icon="wifi"></span>
         <div><div class="item-name">Samsung's Wi-Fi 7 page</div><div class="item-desc">A hidden Settings page with Wi-Fi 7 options.</div></div>
         <button class="btn" id="wifi7page" type="button">Open</button>
       </div>
       <div class="adv-row">
+        <span class="ico" data-icon="list"></span>
         <div><div class="item-name">Boot log</div><div class="item-desc">What the module did the last times the phone started.</div></div>
         <details class="sub" id="bootlog">
           <summary>Show the boot log</summary>
@@ -370,6 +381,7 @@ details.logbox > summary { padding: 16px 20px; min-height: 52px; }
         </details>
       </div>
       <div class="adv-row">
+        <span class="ico" data-icon="trash"></span>
         <div><div class="item-name">Remove AirDrop's Play services settings</div><div class="item-desc">Only before removing the module for good. AirDrop stops working until you apply again.</div></div>
         <button class="btn danger" id="unflag" type="button">Remove</button>
       </div>
@@ -494,6 +506,61 @@ const BUNDLES = [
 ];
 // what "Pick the ones we recommend" turns on: tested, and small downloads
 const RECOMMENDED = ["battery", "display", "colortone", "logvideo", "camextras", "cameratweaks", "settingssearch", "audioeraser", "highlights"];
+// Icons: line drawings on a 24×24 grid, one per row (ICON_OF), on the colour of its category (TINT).
+const ICONS = {
+  share: "M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6",
+  wifi: "M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01",
+  hotspot: "M12 12h.01M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8",
+  video: "M3 7h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM16 10.5l5-3v9l-5-3",
+  dualcam: "M3 6h7v12H3zM14 6h7v12h-7zM6.5 10v4M17.5 10v4",
+  sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+  frame: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M12 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM8.5 17a4 4 0 0 1 7 0",
+  person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  sliders: "M4 7h16M4 12h16M4 17h16M9 5v4M15 10v4M7 15v4",
+  lens: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  phone: "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2",
+  drop: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
+  layers: "M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5",
+  cloud: "M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9H7z",
+  bolt: "M13 2L4 14h7l-1 8 9-12h-7l1-8z",
+  sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z",
+  news: "M4 5h13v14H5a1 1 0 0 1-1-1V5zM17 9h3v9a1 1 0 0 1-1 1h-2M7 9h7M7 13h7M7 16h4",
+  bell: "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4l2-2zM10 21h4",
+  wave: "M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+  call: "M5 3h3l2 5-2.5 1.5a11 11 0 0 0 5 5L14 12l5 2v3a2 2 0 0 1-2 2A15 15 0 0 1 3 5a2 2 0 0 1 2-2z",
+  record: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  mic: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
+  battery: "M3 8h15a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM22 11v2M5 11v2M8 11v2M11 11v2",
+  volume: "M4 9h3l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12",
+  watch: "M9 7h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM9 7l1-4h4l1 4M9 17l1 4h4l1-4",
+  shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3zM9 12l2 2 4-4",
+  signal: "M4 20v-3M9 20v-7M14 20V9M19 20V5",
+  sim: "M7 3h7l4 4v14H7zM10 11h5v6h-5z",
+  pin: "M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12zM12 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+  flag: "M5 21V4M5 4h12l-2 4 2 4H5",
+  restart: "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5",
+  list: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+  help: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01",
+};
+const ICON_OF = {
+  airdrop: "share", wifi7: "wifi", wifi7icon: "wifi", hotspot6g: "hotspot",
+  logvideo: "video", camextras: "dualcam", camerahdr: "sun", hdr2023: "sun", autoframe: "frame", tenbit: "person",
+  cameratweaks: "sliders", uhd60lenses: "lens",
+  display: "phone", colortone: "drop", vulkan: "layers", weather: "cloud", chargewatts: "bolt",
+  galaxyai: "sparkle", nowbriefnews: "news", highlights: "bell", audioeraser: "wave", settingssearch: "search",
+  callscreen: "call", bargein: "mic", rambler: "mic",
+  battery: "battery", features: "volume", wearretry: "watch", hideksu: "shield",
+  callrec: "record", india: "flag", dual5g: "sim", nronly: "signal", natroam: "pin",
+};
+const TINT = { connect: "#2a66e3", camera: "#d9622b", display: "#7b4fd6", ai: "#0e8c87", system: "#18864a", carrier: "#c8463a" };
+function icon(id, cat, name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", ICONS[name || ICON_OF[id]] || ICONS.sparkle); svg.append(path);
+  return h("span", { class: "ico", style: "--tint:" + (TINT[cat] || "var(--accent)") }, svg);
+}
 const BUNDLE_OF = {};
 for (const b of BUNDLES) for (const id of b.ids) BUNDLE_OF[id] = b;
 const NAME = Object.fromEntries(TWEAKS.map(t => [t.id, t.name]));
@@ -943,6 +1010,7 @@ function rowState(r) {
   if (sel.length) return ["pending", "Turns on when you apply"];
   if (act.length) {
     const t = TWEAK[r.ids[0]];
+    if (notOurs(r)) return ["on", "On"];
     if (r.ids.length === 1 && t.persist === "remove" && !t.keeps) return ["later", "Stays installed: an apply doesn't remove it"];
     if (act.every(i => S.stays.includes(i))) return ["later", "Turns off when the phone restarts"];
     return ["off", "Turns off when you apply"];
@@ -1012,7 +1080,7 @@ function tweakRow(r) {
     h("span", { class: "item-desc", id: "tw-d-" + id, text: src.desc }));
   const q = [src.name, src.desc, src.tech || "", (WHERE[id] || [])[1] || "", r.bundle ? r.ids.map(i => NAME[i]).join(" ") : "", id].join(" ").toLowerCase();
   return h("div", { class: "item" + (av ? "" : " off"), id: "row-" + id, "data-q": q },
-    h("div", { class: "item-main" }, text, cb, state, why ? h("div", { class: "why", id: "tw-w-" + id, text: why }) : null),
+    h("div", { class: "item-main" }, icon(id, t.cat), text, cb, state, why ? h("div", { class: "why", id: "tw-w-" + id, text: why }) : null),
     more);
 }
 function renderTweaks() {
@@ -1031,6 +1099,7 @@ function updateRows() {
     const cb = $("tw-" + r.id); if (!cb) continue;
     if (r.bundle) { const st = bundleState(r.bundle); cb.checked = st.all; cb.indeterminate = st.some && !st.all; }
     else cb.checked = S.sel.has(r.id);
+    const need = $("tw-r-" + r.id); if (need) need.hidden = S.sel.has(TWEAK[r.id].needs);
     const [cls, text] = rowState(r), b = $("tw-b-" + r.id);
     b.className = "state" + (cls ? " " + cls : "");
     if (b.textContent !== text) b.textContent = text;
@@ -1079,6 +1148,9 @@ function onPick(id, on, quiet) {
 }
 function selectedIds() { return IDS.filter(i => S.sel.has(i)); }
 
+// On, never picked, and one an apply only undoes after the module turned it on (it stays until un-picked):
+// it is on by other means (Samsung News installed by hand, say), and an apply leaves it alone.
+function notOurs(r, saved) { const t = TWEAK[r.ids[0]]; return !r.bundle && t.persist === "unpick" && !(saved || savedPicks(S.probe)).includes(r.id); }
 // What Apply changes, by row: rows that turn on (or get more of their tweaks), rows that turn off.
 function changes() {
   const on = [], off = [], saved = savedPicks(S.probe);
@@ -1086,7 +1158,7 @@ function changes() {
     const av = r.ids.filter(available), sel = av.filter(i => S.sel.has(i)), act = r.ids.filter(isActive);
     if (sel.some(i => !isActive(i))) on.push(r);
     // on and not picked: a change while an apply turns it off now, or un-saves it for the next boot
-    else if (act.length && !sel.length && (act.some(i => !S.stays.includes(i)) || r.ids.some(i => saved.includes(i)))) off.push(r);
+    else if (act.length && !sel.length && av.length && !notOurs(r, saved) && (act.some(i => !S.stays.includes(i)) || r.ids.some(i => saved.includes(i)))) off.push(r);
   }
   return { on, off };
 }
@@ -1244,10 +1316,12 @@ function resultView(st, lines, asked, banner) {
     v.status = "Done" + v.tail;
   } else if (known && !on.length) v.title = "Applied with nothing picked";
   if (known && !on.length && !off.length) v.nodes.push(h("p", { text: "Nothing is picked now. What an apply can't turn off stays on until the phone restarts." }));
-  else if (on.length) v.nodes.push(h("p", { class: "small", text: (banner ? "On: " + namesOf(on) + ". " : "") + "Here's where to find " + (n === 1 ? "it" : "them") + "." }));
+  else if (on.length && banner) v.nodes.push(h("p", { class: "small", text: n > 6 ? plural(n, "feature") + " on." : "On: " + namesOf(on) + "." }));
+  else if (on.length) v.nodes.push(h("p", { class: "small", text: "Here's where to find " + (n === 1 ? "it" : "them") + "." }));
   const own = st.endI >= 0 ? lines.slice(0, st.endI) : lines;   // the apply's own lines, not what was written after it ended
   const ul = resultList(on, off, own, banner ? null : S.progressPrev);
-  if (ul) v.nodes.push(ul);
+  if (ul && banner) v.nodes.push(h("details", {}, h("summary", { text: off.length ? "What turned on, and why the rest didn't" : "Where to find them" }), ul));
+  else if (ul) v.nodes.push(ul);
   return v;
 }
 function maybeBanner(lg) {
@@ -1792,6 +1866,8 @@ async function init() {
 }
 
 function wire() {
+  // the icons written into the page's own markup
+  for (const el of document.querySelectorAll(".ico[data-icon]")) el.replaceWith(Object.assign(icon("", "", el.dataset.icon), { style: el.getAttribute("style") || "" }));
   $("apply").addEventListener("click", onApply);
   $("autostart").addEventListener("change", onAutostart);
   $("refresh").addEventListener("click", e => refresh(e.target));
