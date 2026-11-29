@@ -15,7 +15,9 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 [ $# = 2 ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 RECIPE=$1; mkdir -p "$2"; OUTDIR=$(cd "$2" && pwd)
-INPUTS_URL=https://github.com/dtechterminal/s23-ultra-tweaks/releases/download/inputs
+# On a fork's CI the freshly fetched inputs live in that fork's `inputs` release; on main (and locally)
+# they come from upstream. INPUTS_URL can still override both.
+INPUTS_URL=${INPUTS_URL:-https://github.com/${GITHUB_REPOSITORY:-dtechterminal/s23-ultra-tweaks}/releases/download/inputs}
 PAYLOAD_URL=$(sed -n 's/^PAYLOAD_URL=//p' device/tweaks.sh | head -n 1)
 CACHE=${INPUTS_CACHE:-$HOME/.cache/s23tweaks-inputs}
 if command -v sha256sum >/dev/null; then sha() { sha256sum "$1" | cut -d' ' -f1; }; else sha() { shasum -a 256 "$1" | cut -d' ' -f1; }; fi
