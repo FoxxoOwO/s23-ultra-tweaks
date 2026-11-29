@@ -212,6 +212,14 @@ rec_start() {
 }
 rec_files() { for i in 7 6 5 4 3 2 1; do [ -f $REC/log.$i ] && echo $REC/log.$i; done; [ -f $REC/log ] && echo $REC/log; }
 has() { case " $TWEAKS " in *" $1 "*) return 0 ;; esac; return 1; }
+# unpick TWEAK: leave it out of the rest of this apply (the saved choices keep it)
+unpick() { up_o=""; for up_x in $TWEAKS; do [ "$up_x" = "$1" ] || up_o="$up_o $up_x"; done; TWEAKS="$up_o "; }
+# What an apply puts back however it ends (its EXIT trap; fail exits through here too). hotspot6g_pre sets
+# ro.product_ship to false for the framework restart; an apply that stopped before hotspot6g_post left it so.
+apply_exit() {
+  [ -n "$H6_SHIP" ] && [ -x /data/adb/ksu/bin/resetprop ] && /data/adb/ksu/bin/resetprop ro.product_ship "$H6_SHIP"
+  rm -rf $APPLY_LOCK
+}
 # cam24fps and slowmo4k120 were folded into profps (they share the same Camera APK patch and
 # camera-feature.xml edit). A saved picks list from an older module may still name them: map both
 # to profps and drop duplicates.
@@ -396,15 +404,25 @@ hal_stopped() { [ "$(getprop init.svc.vendor.wifi_hal_legacy)" = stopped ]; }
 hostapd_stopped() { [ "$(getprop init.svc.hostapd)" != running ]; }
 wifi_off() { cmd wifi status | grep -q "Wifi is disabled"; }
 sup_stopped() { [ "$(getprop init.svc.wpa_supplicant)" != running ]; }
+sup_running() { [ "$(getprop init.svc.wpa_supplicant)" = running ]; }
+# The driver swap turns Wi-Fi scanning off (Location > Location services > Wi-Fi scanning) and used to leave it
+# on afterwards whatever it was. The setting from before the swap is kept in a file until scan_back has put it
+# back, so a swap the phone went down in is still put right by the next apply.
+WIFI_SCAN_WAS=$V/wifi-scan.was
+scan_back() {   # on again, unless it was off before (anything but a plain 0 turns it on, as before)
+  [ "$(cat $WIFI_SCAN_WAS 2>/dev/null)" = 0 ] || cmd wifi set-scan-always-available enabled
+  rm -f $WIFI_SCAN_WAS
+}
 wifi_down() {
   # Samsung turns Wi-Fi back on by itself right after a hotspot stops, so stop the hotspot first,
   # let that settle, and make sure Wi-Fi stays off before the driver is unloaded.
   if [ "$(getprop init.svc.hostapd)" = running ]; then
     cmd wifi stop-softap >/dev/null 2>&1; wait_for 15 hostapd_stopped || log "hotspot did not stop"; sleep 5
   fi
+  [ -f $WIFI_SCAN_WAS ] || { settings get global wifi_scan_always_enabled > $WIFI_SCAN_WAS 2>/dev/null; sync; }
   cmd wifi set-scan-always-available disabled
   for i in 1 2 3; do cmd wifi set-wifi-enabled disabled; wait_for 10 wifi_off && sleep 4 && wifi_off && break; done
-  wifi_off || { cmd wifi set-wifi-enabled enabled; cmd wifi set-scan-always-available enabled; fail "Wi-Fi keeps turning itself back on"; }
+  wifi_off || { cmd wifi set-wifi-enabled enabled; scan_back; fail "Wi-Fi keeps turning itself back on"; }
   wait_for 20 sup_stopped || log "wpa_supplicant still running after Wi-Fi off"
   [ -d /sys/module/wonder ] && { rmmod wonder || log "could not unload wonder"; }
   stop wpa_supplicant; stop vendor.wifi_hal_legacy; stop vendor.wifi_hal_ext
@@ -415,7 +433,7 @@ wifi_up() {
   start vendor.wifi_hal_ext; start vendor.wifi_hal_legacy; start wpa_supplicant
   cmd wifi set-wifi-enabled enabled
   wait_for 45 wlan_up && log "Wi-Fi back on" || log "Wi-Fi did not come back by itself"
-  cmd wifi set-scan-always-available enabled
+  scan_back
 }
 back_to_stock() {   # the firmware binds sit on the overlay, so they come off first
   for m in $(awk '$2 ~ "^/vendor/firmware/kiwi/" {print $2}' /proc/mounts); do umount $m; done
@@ -521,20 +539,52 @@ wifi7_reload() {   # the AirDrop driver was already loaded before the config was
   wifi_up
   wonder_load
 }
+# the wpa_supplicant that's running is the S24's
+w7_s24() {
+  sup_running || return 1
+  w7_p=$(pidof wpa_supplicant); w7_m=$(md5 $AIR/wifi7/wpa_supplicant)
+  [ -n "$w7_p" ] && [ -n "$w7_m" ] && [ "$(md5 /proc/$w7_p/exe 2>/dev/null)" = "$w7_m" ]
+}
+# wifi7_check's wait once Wi-Fi is back up: up to 90 s for it to connect, as before. When it wasn't connected
+# before the apply there may be no network to join (the wait then ran its whole 90 s at every apply) and the
+# check doesn't need one, so two more things end the wait: the S24 supplicant has stayed up as the same
+# process for 9 s, or the supplicant that's running is the S23's (wifi7_check restarts Wi-Fi for that next).
+w7_wait() {
+  [ "${WIFI_WAS_OFF:-0}" = 1 ] && return 0
+  [ "${WIFI_WAS_CONN:-0}" = 1 ] && { wait_for 90 connected; return 0; }
+  w7_n=90; w7_a=""; w7_k=0; w7_m=$(md5 $AIR/wifi7/wpa_supplicant)
+  while [ $w7_n -gt 0 ]; do
+    connected && return 0
+    w7_p=""; sup_running && w7_p=$(pidof wpa_supplicant)
+    w7_e=""; [ -n "$w7_p" ] && w7_e=$(md5 /proc/$w7_p/exe 2>/dev/null)
+    if [ -z "$w7_e" ]; then w7_a=""; w7_k=0                    # none running (yet)
+    elif [ "$w7_e" != "$w7_m" ]; then return 0                 # the S23's
+    elif [ "$w7_p" = "$w7_a" ]; then w7_k=$((w7_k + 1)); [ $w7_k -ge 9 ] && return 0
+    else w7_a=$w7_p; w7_k=0; fi
+    w7_n=$((w7_n - 1)); sleep 1
+  done
+  return 0
+}
 wifi7_check() {
   # If Wi-Fi can't run with the S24 supplicant, go back to the S23's and carry on without MLO.
   # Wi-Fi switched off before the apply: turn it on only for the check (no need to wait for a
   # network then), and off again afterwards.
   was_off=${WIFI_WAS_OFF:-0}
+  # Applied again with nothing reloaded, and the supplicant that's running is already the S24's: the check
+  # below would say so after its waits, so say it now
+  if [ "${AK_LOADED:-0}" = 1 ] && [ "${W7_INI_NEW:-0}" != 1 ] && w7_s24 && cmd wifi status | grep -q "Wifi is enabled"; then
+    log "wifi7: Wi-Fi running with the S24 supplicant ($(cmd wifi status | grep -oE 'Wi-Fi standard: [^,]*' | head -1))"
+    return 0
+  fi
   wifi_off && cmd wifi set-wifi-enabled enabled
-  wait_for 60 wlan_up; [ $was_off = 1 ] || wait_for 90 connected
+  wait_for 60 wlan_up; w7_wait
   # The S24 supplicant only runs once the supplicant restarts. A driver reload does that, but when the
   # driver already has the MLO settings (an earlier apply this boot fell back to the S23 supplicant and
   # kept them) nothing restarts it, so cycle Wi-Fi once before deciding it failed.
   if bound $WPAS && [ "$(md5 /proc/$(pidof wpa_supplicant)/exe 2>/dev/null)" != "$(md5 $AIR/wifi7/wpa_supplicant)" ]; then
     log "wifi7: restarting Wi-Fi so the S24 supplicant takes over (Wi-Fi drops for a few seconds)"
     cmd wifi set-wifi-enabled disabled; wait_for 15 wifi_off; wait_for 20 sup_stopped
-    cmd wifi set-wifi-enabled enabled; wait_for 60 wlan_up; [ $was_off = 1 ] || wait_for 90 connected
+    cmd wifi set-wifi-enabled enabled; wait_for 60 wlan_up; w7_wait
   fi
   if [ "$(getprop init.svc.wpa_supplicant)" = running ] && cmd wifi status | grep -q "Wifi is enabled" &&
      [ "$(md5 /proc/$(pidof wpa_supplicant)/exe)" = "$(md5 $AIR/wifi7/wpa_supplicant)" ]; then
@@ -604,8 +654,15 @@ airdrop_post() {
   # them and Mosey then runs on its defaults, so put them back, before gms_flags stops Play services.
   ns=0; for f in $(mosey_newstore .s23off); do s23off_back "$f" && ns=$((ns + 1)); done
   [ $ns = 0 ] || { am force-stop com.google.android.mosey; log "airdrop: put back $ns Mosey flag snapshot(s) an earlier version had moved aside"; }
-  gms_flags
-  gms_bcast_flag
+  if gms_settled; then
+    # Nothing to write. Play services still restarts once: it has to come back after Mosey's sharing service
+    # was enabled above, and "apply again" is the advice when a share doesn't reach Mosey.
+    am force-stop com.google.android.gms; GMS_STOPPED=1
+    log "airdrop: Play services Nearby flags and AirDrop receive allowlist already in place ($total of $total overrides, $gs_n of $gs_n live config copies); Play services restarted"
+  else
+    gms_flags
+    gms_bcast_flag
+  fi
   # mosey_hop_flag: not called until its override reaches Mosey (see the function)
 }
 
@@ -625,31 +682,49 @@ bcast_entry() {
 # not in /data/data. The /data/data copy normally doesn't exist, which is why only patching that path never took
 # effect (v1.8.10: "no Play services config file yet" while Dqjx.c kept crashing). Patch whichever copies exist.
 BCAST_SNAPS="/data/user_de/0/com.google.android.gms/files/phenotype/shared/com.google.android.gms.pb /data/data/com.google.android.gms/files/phenotype/shared/com.google.android.gms.pb"
+# The two snapshot walkers below share this awk start. The file's bytes go into the array b (od's hex pairs,
+# turned into numbers by the table H), so reading one costs the same wherever it is: with the file as one hex
+# string, each substr() walked the string again and a 170 KB snapshot took a minute. byte() past the end of the
+# file gives what the hex string gave there (it depends on the awk), so a cut-off file is read as before.
+# fb: the flag name's bytes as hex pairs (pb_hex); isname(p, l): the l bytes at p, as far as the file goes, are it.
+PB_AWK='
+  function byte(k) { return k < n ? b[k] : oob }
+  function varint(   v, m, c) { v = 0; m = 1
+    while (i < n) { c = byte(i); i++; v += (c % 128) * m; m *= 128; if (c < 128) break }
+    return v }
+  function isname(p, l,   k) { if (p + l > n) l = n - p; if (l != nf) return 0
+    for (k = 1; k <= nf; k++) if (b[p + k - 1] != F[k]) return 0
+    return 1 }
+  BEGIN { for (j = 0; j < 256; j++) H[sprintf("%02x", j)] = j
+    nf = split(fb, F, " "); for (j = 1; j <= nf; j++) F[j] = H[F[j]]
+    oob = (index("0123456789abcdef", "") - 1) * 17 }
+  { for (j = 1; j <= NF; j++) b[n++] = H[$j] }'
+pb_hex() { printf '%s' "$1" | od -An -v -tx1 | tr -s ' \n' ' '; }
 # bcast_stock FILE: the actions already in FILE's entry for BCAST_FLAG, one per line (none if it has no entry).
 # Snapshot entries are field 5 {1: name, other length-delimited field: value}; the value is repeated field 1 strings.
 bcast_stock() {
-  od -An -v -tx1 "$1" | tr -d ' \n' | awk -v fh="$(printf '%s' "$BCAST_FLAG" | od -An -v -tx1 | tr -d ' \n')" '
-    function hv(c) { return index("0123456789abcdef", c) - 1 }
-    function byte(k) { return hv(substr(h, 2 * k + 1, 1)) * 16 + hv(substr(h, 2 * k + 2, 1)) }
-    function varint(   v, m, b) { v = 0; m = 1
-      while (i < n) { b = byte(i); i++; v += (b % 128) * m; m *= 128; if (b < 128) break }
-      return v }
-    function str(p, l,   s, k) { s = ""; for (k = p; k < p + l; k++) s = s sprintf("%c", byte(k)); return s }
-    { h = $0; n = length(h) / 2; i = 0
+  od -An -v -tx1 "$1" | awk -v fb="$(pb_hex "$BCAST_FLAG")" "$PB_AWK"'
+    function str(p, l,   s, k, z, o) { s = ""; z = p + l
+      for (k = p; k < z && k < n; k++) s = s sprintf("%c", b[k])
+      if (k < z && (o = sprintf("%c", oob)) != "") for (; k < z; k++) s = s o
+      return s }
+    END { i = 0
       while (i < n) {
         key = varint(); wt = key % 8; fn = int(key / 8)
         if (wt == 0) varint()
         else if (wt == 1) i += 8
         else if (wt == 5) i += 4
         else if (wt == 2) { len = varint(); p = i; e = p + len
-          if (fn == 5) { name = ""; val = -1; vl = 0
-            while (i < e) { k2 = varint(); w2 = k2 % 8
+          if (fn == 5) { np = -1; val = -1; vl = 0
+            while (i < e) {
+              if (i >= n) exit   # an entry cut off by the end of the file (this loop never ended on one before)
+              k2 = varint(); w2 = k2 % 8
               if (w2 == 0) varint()
               else if (w2 == 1) i += 8
               else if (w2 == 5) i += 4
-              else if (w2 == 2) { l2 = varint(); if (int(k2 / 8) == 1) name = substr(h, 2 * i + 1, 2 * l2); else if (val < 0) { val = i; vl = l2 }; i += l2 }
+              else if (w2 == 2) { l2 = varint(); if (int(k2 / 8) == 1) { np = i; nl = l2 } else if (val < 0) { val = i; vl = l2 }; i += l2 }
               else break }
-            if (name == fh && val >= 0) { i = val; e2 = val + vl
+            if (np >= 0 && isname(np, nl) && val >= 0) { i = val; e2 = val + vl
               while (i < e2) { k3 = varint(); if (k3 % 8 != 2) break; l3 = varint(); if (int(k3 / 8) == 1) print str(i, l3); i += l3 }
               exit } }
           i = e }
@@ -658,34 +733,40 @@ bcast_stock() {
 }
 # Remove every top-level snapshot entry (field 5) whose flag name is BCAST_FLAG from file $1, in place.
 # A stale entry must go before the new one is appended: two entries with one name break the reader's map.
+# One pass lists the entries as "start end", the last one first, so cutting one doesn't move those still to
+# cut (8 at most, as when every cut read the file again).
 pb_drop_flag() {
-  pd_f=$1; pd_fh=$(printf '%s' "${2:-$BCAST_FLAG}" | od -An -v -tx1 | tr -d ' \n'); pd_n=0
-  while [ $pd_n -lt 8 ]; do
-    pd_r=$(od -An -v -tx1 "$pd_f" | tr -d ' \n' | awk -v fh="$pd_fh" '
-      function hv(c) { return index("0123456789abcdef", c) - 1 }
-      function byte(k) { return hv(substr(h, 2 * k + 1, 1)) * 16 + hv(substr(h, 2 * k + 2, 1)) }
-      function varint(   v, m, b) { v = 0; m = 1
-        while (i < n) { b = byte(i); i++; v += (b % 128) * m; m *= 128; if (b < 128) break }
-        return v }
-      { h = $0; n = length(h) / 2; i = 0
-        while (i < n) {
-          st = i; key = varint(); wt = key % 8; fn = int(key / 8)
-          if (wt == 0) varint()
-          else if (wt == 1) i += 8
-          else if (wt == 5) i += 4
-          else if (wt == 2) { len = varint(); p = i; i += len
-            if (fn == 5 && byte(p) == 10) { q = p + 1; save = i; i = q; nl = varint(); nstart = i; i = save
-              if (substr(h, 2 * nstart + 1, 2 * nl) == fh && nl * 2 == length(fh)) { print st, i; exit } } }
-          else exit
-        } }')
-    [ -n "$pd_r" ] || break
-    set -- $pd_r
+  pd_f=$1
+  pd_r=$(od -An -v -tx1 "$pd_f" | awk -v fb="$(pb_hex "${2:-$BCAST_FLAG}")" "$PB_AWK"'
+    END { i = 0; m = 0
+      while (i < n && m < 8) {
+        st = i; key = varint(); wt = key % 8; fn = int(key / 8)
+        if (wt == 0) varint()
+        else if (wt == 1) i += 8
+        else if (wt == 5) i += 4
+        else if (wt == 2) { len = varint(); p = i; i += len
+          if (fn == 5 && byte(p) == 10) { q = p + 1; save = i; i = q; nl = varint(); nstart = i; i = save
+            if (nl == nf && isname(nstart, nl)) { m++; s[m] = st; e[m] = (i > n ? n : i) } } }
+        else break
+      }
+      for (k = m; k >= 1; k--) print s[k], e[k] }')
+  set -- $pd_r
+  while [ $# -ge 2 ]; do
     head -c $1 "$pd_f" > "$pd_f.a" && tail -c +$(($2 + 1)) "$pd_f" > "$pd_f.b" && cat "$pd_f.a" "$pd_f.b" > "$pd_f" || break
-    rm -f "$pd_f.a" "$pd_f.b"; pd_n=$((pd_n + 1))
+    shift 2
   done
   rm -f "$pd_f.a" "$pd_f.b"
 }
 
+# bcast_build FILE: the allowlist to set, as the flag's value in FILE and in hex in $hex ($BCAST_ACTIONS: the
+# phone's own list, from the live snapshot, plus the Nearby actions, so entries Google adds are kept)
+bcast_build() {
+  stock=""; for SN in $BCAST_SNAPS; do [ -f $SN ] && stock="$stock $(bcast_stock $SN | grep -E '^[A-Za-z0-9_.]+$' | tr '\n' ' ')"; done
+  [ -n "$(echo $stock)" ] || stock=$BCAST_STOCK
+  BCAST_ACTIONS=$(printf '%s\n' $stock $BCAST_NEARBY | awk 'NF && !s[$0]++' | tr '\n' ' ')
+  bcast_value > "$1"
+  hex=$(od -An -v -tx1 "$1" | tr -d ' \n')
+}
 # Play services' broadcast guard (see BCAST_FLAG): override its allowlist so an incoming AirDrop share's
 # TRANSFER_UPDATE no longer crashes Play services. Edits a copy of the database, like gms_flags.
 gms_bcast_flag() {
@@ -693,16 +774,12 @@ gms_bcast_flag() {
   SN=$G/files/phenotype/shared/com.google.android.gms.pb
   SQ=$AIR/sqlite3; W=$R/gms2; rm -rf $W; mkdir -p $W
   [ -f $DB ] || return
+  rm -f $GMS_MARK
   am force-stop com.google.android.gms
   cp $DB $W/p.db; [ -f $DB-wal ] && cp $DB-wal $W/p.db-wal
   id=$($SQ $W/p.db "select config_package_id from config_packages where name='com.google.android.gms'")
   [ -n "$id" ] || { log "airdrop: Play services has no core config yet; AirDrop receive allowlist not set"; rm -rf $W; return; }
-  # the phone's own list (from the live snapshot) plus the Nearby actions, so entries Google adds are kept
-  stock=""; for SN in $BCAST_SNAPS; do [ -f $SN ] && stock="$stock $(bcast_stock $SN | grep -E '^[A-Za-z0-9_.]+$' | tr '\n' ' ')"; done
-  [ -n "$(echo $stock)" ] || stock=$BCAST_STOCK
-  BCAST_ACTIONS=$(printf '%s\n' $stock $BCAST_NEARBY | awk 'NF && !s[$0]++' | tr '\n' ' ')
-  bcast_value > $W/val.bin
-  hex=$(od -An -v -tx1 $W/val.bin | tr -d ' \n')
+  bcast_build $W/val.bin
   # keep what Play services had for the flag (issue #41): the report shows it, so the list's format can be checked
   mkdir -p $V/backup
   for SN in $BCAST_SNAPS; do [ -f $SN ] && [ ! -f $V/backup/bcast_stock_snap.pb ] && ! grep -qF nearby.sharing.TRANSFER_UPDATE $SN && cp $SN $V/backup/bcast_stock_snap.pb; done
@@ -748,6 +825,9 @@ gms_bcast_flag() {
   gp=$(pidof com.google.android.gms 2>/dev/null | cut -d' ' -f1)
   if [ $bc_ok = 1 ]; then log "airdrop: AirDrop receive allowlist final; Play services restarted after it (pid ${gp:-not running yet})"
   else log "airdrop: warning: Play services dropped the AirDrop receive allowlist when it restarted"; fi
+  # both writes went through and were still there after Play services restarted: from here on an apply only
+  # checks them (gms_settled) until something changes
+  [ $bc_ok = 1 ] && [ "${GF_OK:-0}" = 1 ] && gms_key > $GMS_MARK
   rm -rf $W
 }
 
@@ -809,6 +889,31 @@ mosey_hop_flag() {
 WR_FLAG=enable_off_retry_strategy; WR_CFG=com.google.android.gms.wearable
 WR_SNAP=/data/data/com.google.android.gms/files/phenotype/shared/$WR_CFG.pb
 wr_live() { [ -f $WR_SNAP ] && grep -qF $WR_FLAG $WR_SNAP; }
+# the flag's entry for the live config: field 5 {name, boolean true}
+wr_entry() { printf "\\052\\$(printf '%03o' $(( ${#WR_FLAG} + 4 )))\\012\\$(printf '%03o' ${#WR_FLAG})%s\\030\\001" $WR_FLAG; }
+wr_key() { echo "${gms:-0} $WR_FLAG"; }
+# wr_settled: "wr_set on" would change nothing (see gms_settled; WR_MARK is its mark). Needs $DB and $SQ.
+wr_settled() {
+  ws_w=$R/gmsq
+  [ -f $WR_MARK ] && [ "$(cat $WR_MARK)" = "$(wr_key)" ] && [ -f $WR_SNAP ] || return 1
+  rm -rf $ws_w; mkdir -p $ws_w
+  # the live config: cutting the entry out and appending it again leaves the same bytes
+  cp $WR_SNAP $ws_w/s.pb && pb_drop_flag $ws_w/s.pb $WR_FLAG && wr_entry >> $ws_w/s.pb && cmp -s $ws_w/s.pb $WR_SNAP ||
+    { rm -rf $ws_w; return 1; }
+  # the database: one override row, on, linked from every experiment state
+  db_copy $DB $ws_w || { rm -rf $ws_w; return 1; }
+  ws_id=$($SQ $ws_w/p.db "select config_package_id from config_packages where name='$WR_CFG'" 2>/dev/null)
+  [ -n "$ws_id" ] || { rm -rf $ws_w; return 1; }
+  ws_o=$($SQ $ws_w/p.db "PRAGMA integrity_check;
+    INSERT OR IGNORE INTO experiment_states_to_overrides (experiment_state_id, override_id)
+      SELECT s.experiment_state_id, o.override_id FROM experiment_states s, flag_overrides o
+      WHERE s.config_package_id=$ws_id AND o.config_package_id=$ws_id AND o.name='$WR_FLAG';
+    SELECT 'changed', total_changes();
+    SELECT 'row', count(*), sum(value = 1 AND type = 2) FROM flag_overrides
+      WHERE config_package_id=$ws_id AND account_id=0 AND name='$WR_FLAG';" 2>/dev/null | tr '\n' ' ')
+  rm -rf $ws_w
+  [ "$ws_o" = "ok changed|0 row|1|1 " ]
+}
 wr_set() {   # wr_set on|off
   G=/data/data/com.google.android.gms; DB=$G/databases/phenotype.db; SQ=$AIR/sqlite3; W=$R/gmsw
   [ -x $SQ ] || { log "wearretry: needs the AirDrop download (its sqlite3); pick AirDrop and apply again"; return 1; }
@@ -817,7 +922,14 @@ wr_set() {   # wr_set on|off
     else log "wearretry: Play services database not found; not changed"; fi
     return 1
   fi
-  rm -rf $W; mkdir -p $W; am force-stop com.google.android.gms
+  if [ $1 = on ] && wr_settled; then
+    # nothing to write. An apply from the module page still restarts Play services once, unless the AirDrop
+    # step just did; the apply at boot leaves it running
+    [ "${GMS_STOPPED:-0}" = 1 ] || [ "${S23T_BOOT:-0}" = 1 ] || { am force-stop com.google.android.gms; GMS_STOPPED=1; }
+    return 0
+  fi
+  rm -f $WR_MARK
+  rm -rf $W; mkdir -p $W; am force-stop com.google.android.gms; GMS_STOPPED=1
   cp $DB $W/p.db; [ -f $DB-wal ] && cp $DB-wal $W/p.db-wal
   id=$($SQ $W/p.db "select config_package_id from config_packages where name='$WR_CFG'")
   [ -n "$id" ] || { log "wearretry: Play services has no Wear OS config yet (no watch paired); not changed"; rm -rf $W; return 1; }
@@ -836,10 +948,13 @@ wr_set() {   # wr_set on|off
   # (name, boolean true)
   if [ -f $WR_SNAP ]; then
     cp $WR_SNAP $W/s.pb && pb_drop_flag $W/s.pb $WR_FLAG &&
-      { [ $1 = off ] || printf "\\052\\$(printf '%03o' $(( ${#WR_FLAG} + 4 )))\\012\\$(printf '%03o' ${#WR_FLAG})%s\\030\\001" $WR_FLAG >> $W/s.pb; } &&
+      { [ $1 = off ] || wr_entry >> $W/s.pb; } &&
       cat $W/s.pb > $WR_SNAP
   fi
   am force-stop com.google.android.gms; rm -rf $W
+  # written and in the live config after that last stop: the next apply only checks it (wr_settled)
+  [ $1 = on ] && wr_live && wr_key > $WR_MARK
+  return 0
 }
 
 # KernelSU Next's kernel_umount strips module mounts from every app without root, so Mosey's process
@@ -856,6 +971,74 @@ mosey_keep_mounts() {
     log "airdrop: warning: could not turn off KernelSU's Umount modules for Mosey"
 }
 
+# nearby_sql ID: the statements that add the Nearby overrides to config package ID, in $sql (after an integrity
+# check; also sets $in_list and $total). gms_flags runs them for real, gms_settled on a throwaway copy.
+nearby_sql() {
+  in_list=""; total=0; sql="PRAGMA integrity_check;"
+  for f in $NEARBY_FLAGS; do
+    in_list="${in_list:+$in_list, }'$f'"
+    total=$((total + 1))
+    sql="$sql INSERT OR IGNORE INTO flag_overrides (config_package_id, account_id, name, value, type, source) VALUES ($1, 0, '$f', 1, 2, 0);"
+  done
+  sql="$sql INSERT OR IGNORE INTO experiment_states_to_overrides (experiment_state_id, override_id)
+    SELECT s.experiment_state_id, o.override_id FROM experiment_states s, flag_overrides o
+    WHERE s.config_package_id=$1 AND o.config_package_id=$1 AND o.name IN ($in_list);"
+}
+# An apply used to stop Play services 5 times (8 with wearretry) and write its database and config files again
+# even when they already held everything, at every boot too. gms_settled (airdrop) and wr_settled (wearretry)
+# say when a write would change nothing: they run the write's own statements on a throwaway copy of the
+# database and its own edits on copies of the live config files, and compare. They only look. And they count
+# only while the mark from the last real write is there: that write was followed by a Play services restart,
+# and was still in place after it (per Play services version and flag list). Then nothing is written, and Play
+# services restarts once.
+GMS_MARK=$V/gms-airdrop.ok; WR_MARK=$V/gms-wearretry.ok
+# db_copy DB DIR: DB and its journal copied to DIR/p.db for such a look, with Play services running. Fails when
+# either file's size or change time is not the same after the copy as before: it was being written.
+db_copy() {
+  dc_k=$(stat -c '%s %y' "$1" "$1-wal" 2>/dev/null)
+  cp "$1" "$2/p.db" && { [ ! -f "$1-wal" ] || cp "$1-wal" "$2/p.db-wal"; } || return 1
+  [ -n "$dc_k" ] && [ "$(stat -c '%s %y' "$1" "$1-wal" 2>/dev/null)" = "$dc_k" ]
+}
+gms_key() { echo "${gms:-0} $NEARBY_FLAGS $BCAST_FLAG $BCAST_NEARBY"; }
+gms_settled() {
+  gs_g=/data/data/com.google.android.gms; gs_db=$gs_g/databases/phenotype.db; gs_w=$R/gmsq
+  gs_snap=$gs_g/files/phenotype/shared/com.google.android.gms.nearby.pb
+  [ -f $GMS_MARK ] && [ "$(cat $GMS_MARK)" = "$(gms_key)" ] || return 1
+  [ -f $gs_db ] && [ -f $gs_snap ] && [ -x $AIR/sqlite3 ] && [ -x $AIR/pbflag ] || return 1
+  # every live copy of the core config has the allowlist (gms_bcast_flag leaves such a copy alone)
+  gs_n=0; for gs_f in $BCAST_SNAPS; do
+    [ -f $gs_f ] || continue; gs_n=$((gs_n + 1))
+    grep -qF "$BCAST_FLAG" $gs_f && grep -qF "nearby.sharing.TRANSFER_UPDATE" $gs_f || return 1
+  done
+  [ $gs_n -gt 0 ] || return 1
+  # no newer-store snapshot that would have to move aside
+  [ -z "$(nearby_newstore)" ] && [ -z "$(gms_newstore)" ] || return 1
+  rm -rf $gs_w; mkdir -p $gs_w
+  # the live Nearby config: setting the flags again leaves the same bytes
+  cp $gs_snap $gs_w/s.pb || { rm -rf $gs_w; return 1; }
+  for gs_f in $NEARBY_FLAGS; do
+    $AIR/pbflag $gs_w/s.pb $gs_w/s.next "$gs_f" 1 >/dev/null 2>&1 && mv $gs_w/s.next $gs_w/s.pb || { rm -rf $gs_w; return 1; }
+  done
+  cmp -s $gs_w/s.pb $gs_snap || { rm -rf $gs_w; return 1; }
+  # the database: gms_flags' statements change no row, every Nearby override is on, and the allowlist row
+  # holds the list gms_bcast_flag would write now, linked from every experiment state
+  db_copy $gs_db $gs_w || { rm -rf $gs_w; return 1; }
+  gs_nid=$($AIR/sqlite3 $gs_w/p.db "select config_package_id from config_packages where name='com.google.android.gms.nearby'" 2>/dev/null)
+  gs_cid=$($AIR/sqlite3 $gs_w/p.db "select config_package_id from config_packages where name='com.google.android.gms'" 2>/dev/null)
+  [ -n "$gs_nid" ] && [ -n "$gs_cid" ] || { rm -rf $gs_w; return 1; }
+  bcast_build $gs_w/val.bin; [ -n "$hex" ] || { rm -rf $gs_w; return 1; }
+  nearby_sql $gs_nid
+  gs_o=$($AIR/sqlite3 $gs_w/p.db "$sql
+    INSERT OR IGNORE INTO experiment_states_to_overrides (experiment_state_id, override_id)
+      SELECT s.experiment_state_id, o.override_id FROM experiment_states s, flag_overrides o
+      WHERE s.config_package_id=$gs_cid AND o.config_package_id=$gs_cid AND o.name='$BCAST_FLAG';
+    SELECT 'changed', total_changes();
+    SELECT 'nearby', count(*) FROM flag_overrides WHERE config_package_id=$gs_nid AND name IN ($in_list) AND value=1;
+    SELECT 'allow', count(*), sum(value = x'$hex' AND type = 5) FROM flag_overrides
+      WHERE config_package_id=$gs_cid AND account_id=0 AND name='$BCAST_FLAG';" 2>/dev/null | tr '\n' ' ')
+  rm -rf $gs_w
+  [ "$gs_o" = "ok changed|0 nearby|$total allow|1|1 " ]
+}
 # Play services only binds Mosey when server-side Nearby flags are on. Add them as local
 # overrides (account 0 = the device) and patch the current flag snapshot so they apply right away.
 gms_flags() {
@@ -870,22 +1053,15 @@ gms_flags() {
     return
   fi
   # edit a copy (opening the live WAL database as root would leave root-owned -wal/-shm files)
-  am force-stop com.google.android.gms
+  rm -f $GMS_MARK; GF_OK=0
+  am force-stop com.google.android.gms; GMS_STOPPED=1
   cp $DB $W/p.db; [ -f $DB-wal ] && cp $DB-wal $W/p.db-wal
   [ -f $V/backup/phenotype.db ] || cp $W/p.db* $V/backup/ 2>/dev/null
   id=$($SQ $W/p.db "select config_package_id from config_packages where name='com.google.android.gms.nearby'")
   [ -n "$id" ] || { log "airdrop: Play services has no Nearby config yet; open Quick Share once and run again"; return; }
-  in_list=""; total=0; sql="PRAGMA integrity_check;"
-  for f in $NEARBY_FLAGS; do
-    in_list="${in_list:+$in_list, }'$f'"
-    total=$((total + 1))
-    sql="$sql INSERT OR IGNORE INTO flag_overrides (config_package_id, account_id, name, value, type, source) VALUES ($id, 0, '$f', 1, 2, 0);"
-  done
-  sql="$sql INSERT OR IGNORE INTO experiment_states_to_overrides (experiment_state_id, override_id)
-    SELECT s.experiment_state_id, o.override_id FROM experiment_states s, flag_overrides o
-    WHERE s.config_package_id=$id AND o.config_package_id=$id AND o.name IN ($in_list);
-    PRAGMA wal_checkpoint(TRUNCATE);"
-  ok=$($SQ $W/p.db "$sql" | head -1)
+  nearby_sql $id
+  ok=$($SQ $W/p.db "$sql
+    PRAGMA wal_checkpoint(TRUNCATE);" | head -1)
   [ "$ok" = ok ] || { log "airdrop: Play services database check failed ($ok); flags not set"; return; }
   n=$($SQ $W/p.db "select count(*) from flag_overrides where config_package_id=$id and name in ($in_list) and value=1")
   am force-stop com.google.android.gms
@@ -920,6 +1096,7 @@ gms_flags() {
     mv -f "$f" "$f.s23off" && ns=$((ns + 1))
   done
   [ $ns = 0 ] || log "airdrop: moved Play services' newer Nearby snapshot aside ($ns file), so the flags apply"
+  [ "$n" = $total ] && [ "${pb_ok:-0}" = 1 ] && cmp -s $W/s.pb $SNAP && GF_OK=1   # every override in, live config written
   rm -rf $W
   log "airdrop: Play services Nearby flags on ($n of $total overrides present)"
 }
@@ -1944,13 +2121,43 @@ helpers_wake() {
   done
 }
 
+# fsz FILE: its size for a log line, "12 MB" (by awk: over 2 GB is too big for the shell's own arithmetic)
+fsz() { stat -c %s "$1" 2>/dev/null | awk '{ if ($1 >= 1048576) printf "%d MB", $1 / 1048576; else printf "%d KB", $1 / 1024 }'; }
 # payload_fetch: download and unpack the files of each picked tweak that has them, unless the
 # unpacked copy already matches the pinned checksum. A failed download skips that tweak, not the rest.
-dl() {   # dl <url> <file>: curl if the phone has it, else KernelSU's busybox wget
-  if command -v curl >/dev/null; then curl -fsSL --retry 2 -o "$2" "$1"
-  else for b in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox; do [ -x $b ] && { $b wget -q -O "$2" "$1"; return; }; done; return 1; fi
+# dl <url> <file>: curl if the phone has it, else KernelSU's busybox wget. A server that doesn't answer in 20 s
+# or a download that stalls for a minute is given up (it used to hold the apply, and its lock, for 10 minutes
+# and more). curl carries on from what <file> already holds, so a big download that broke off isn't started
+# over, here or at the next apply. Returns 0: complete. 1: failed, what arrived is worth keeping. 2: failed and
+# <file> is no use (the server has nothing after it, so it's whole but wrong; or wget, which starts over anyway).
+dl() {
+  if command -v curl >/dev/null; then
+    dl_n=0
+    while :; do
+      dl_s=$(stat -c %s "$2" 2>/dev/null)
+      dl_c=$(curl -fsSL -C - --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" -w '%{http_code}' "$1"); dl_r=$?
+      # it can't continue from there: the server has nothing after what <file> holds (HTTP 416, which curl
+      # counts as a success when carrying on), or doesn't do ranges
+      case "$dl_r:$dl_c" in 33:*|36:*|*:416) return 2 ;; esac
+      [ $dl_r = 0 ] && return 0
+      dl_n=$((dl_n + 1)); [ $dl_n -ge 3 ] && return 1
+      # try again when it timed out or the server said to (what curl --retry did), or when some of it came;
+      # no connection ends it at once
+      case "$dl_c" in 408|429|500|502|503|504) ;;
+        *) [ $dl_r = 28 ] || [ "$(stat -c %s "$2" 2>/dev/null)" != "$dl_s" ] || return 1 ;; esac
+      sleep 2
+    done
+  fi
+  for b in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox; do
+    [ -x $b ] || continue
+    dl_t=""; $b wget --help 2>&1 | grep -q -e '-T' && dl_t="-T 60"   # only a wget built with the timeout option
+    $b wget -q $dl_t -O "$2" "$1" && return 0
+    return 2
+  done
+  return 2
 }
 payload_fetch() {
+  pf_parts=""
   for k in $(echo "$PAYLOADS" | awk '{print $1}' | uniq); do
     t=${k%%:*}
     if [ $t = chargewatts ]; then has chargewatts || has wifi7icon || continue   # the one patched SystemUI serves both
@@ -1964,30 +2171,54 @@ payload_fetch() {
     sums=$(echo "$PAYLOADS" | awk -v k=$k '$1 == k {print $3}' | tr '\n' ' ' | sed 's/ $//')
     [ "$(cat $PL/$t/.sha256 2>/dev/null)" = "$sums" ] && continue
     mkdir -p $V/dl
-    [ $t = callscreen ] && [ "$(df -k /data | awk 'NR == 2 {print $4}')" -lt 7340032 ] &&
+    files=$(echo "$PAYLOADS" | awk -v k=$k '$1 == k {print $2}')
+    for f in $files; do pf_parts="$pf_parts $f.part"; done
+    # (what's already downloaded, whole files and parts, no longer needs room: in KB, summed by awk)
+    [ $t = callscreen ] && here=$(for f in $files; do stat -c %s $V/dl/$f $V/dl/$f.part 2>/dev/null; done | awk '{ s += $1 } END { printf "%d", s / 1024 }') &&
+      [ "$(df -k /data | awk 'NR == 2 {print $4}')" -lt $((7340032 - here)) ] &&
       { log "$t: needs 7 GB free on the phone for its download; skipped"; continue; }
     parts=""; ok=1
-    for f in $(echo "$PAYLOADS" | awk -v k=$k '$1 == k {print $2}'); do
+    for f in $files; do
       sum=$(echo "$PAYLOADS" | awk -v f=$f '$2 == f {print $3}'); z=$V/dl/$f
       if [ "$(sha256sum $z 2>/dev/null | cut -d' ' -f1)" != "$sum" ]; then
-        log "$t: downloading $f"
-        rm -f $z; dl "$PAYLOAD_URL/$f" $z.part && mv $z.part $z || { rm -f $z.part; log "$t: download failed (no internet?); skipped"; ok=0; break; }
+        rm -f $z
+        # $z.part is what an earlier try left: the whole file already (take it), or a part to carry on from
+        if [ -s $z.part ] && [ "$(sha256sum $z.part | cut -d' ' -f1)" = "$sum" ]; then mv $z.part $z
+        else
+          if [ -s $z.part ] && command -v curl >/dev/null; then had=1; log "$t: downloading $f (carrying on after the $(fsz $z.part) already here)"
+          else had=0; log "$t: downloading $f"; fi
+          dl "$PAYLOAD_URL/$f" $z.part; dr=$?
+          if [ $dr = 0 ] && mv $z.part $z; then :
+          elif [ $dr = 2 ] && [ $had = 1 ]; then
+            rm -f $z.part; log "$t: the part of $f already here can't be carried on from; the next apply downloads it from the start; skipped"; ok=0; break
+          else
+            [ $dr = 1 ] || rm -f $z.part
+            log "$t: download failed (no internet?); skipped$([ -s $z.part ] && echo " (the part that arrived is kept for the next apply)")"; ok=0; break
+          fi
+        fi
         [ "$(sha256sum $z | cut -d' ' -f1)" = "$sum" ] || { rm -f $z; log "$t: $f doesn't match its checksum; skipped"; ok=0; break; }
       fi
       parts="$parts $z"
     done
     [ $ok = 1 ] || continue
-    rm -rf $PL/$t $PL/$t.new; mkdir -p $PL/$t.new
+    # unpack next to the copy in use and swap only once that worked: a download that won't unpack (storage
+    # full) used to leave the tweak with no files at all
+    rm -rf $PL/$t.new; mkdir -p $PL/$t.new
     case "$parts" in
       *.tar.gz) tar -xzf $parts -C $PL/$t.new ;;
       *) cat $parts | tar -xf - -C $PL/$t.new ;;
     esac || { rm -rf $PL/$t.new; log "$t: couldn't unpack its download; skipped"; continue; }
-    echo "$sums" > $PL/$t.new/.sha256; mv $PL/$t.new $PL/$t; rm -f $parts
+    echo "$sums" > $PL/$t.new/.sha256; rm -rf $PL/$t; mv $PL/$t.new $PL/$t; rm -f $parts
     if [ $t = airdrop ]; then
       chmod 755 $AIR/moseyrun $AIR/sqlite3 $AIR/pbflag
       chcon u:object_r:system_file:s0 $AIR/moseyrun   # its exec into mosey_server's domain needs this label
     fi
     log "$t: files ready"
+  done
+  # a part is kept to carry on from; one for a download this apply no longer wants would stay for good
+  for f in $V/dl/*.part; do
+    [ -f "$f" ] || continue
+    case " $pf_parts " in *" ${f##*/} "*) ;; *) rm -f "$f" ;; esac
   done
 }
 
@@ -2344,12 +2575,20 @@ rambler_off() {   # put Gboard's flag_override.xml back as it was; 0 if it chang
 # With india the country is IN anyway, so nothing is needed.
 H6_PROP=vendor.wifiap.6gbandcountry
 h6_offered() { dumpsys sem_wifi 2>/dev/null | grep -q '6g_Country:true'; }
+# A firmware that doesn't take the override cost every apply a framework restart and a minute's wait for
+# nothing. H6_NO remembers it, for this firmware and module version; only the apply at boot goes by it, an
+# apply from the module page tries again.
+H6_NO=$V/hotspot6g.no
+h6_key() { echo "$(getprop ro.build.PDA) $(mod_ver)"; }
 # before the framework restart: returns 0 when the restart is needed for it
 hotspot6g_pre() {
   RP=/data/adb/ksu/bin/resetprop; [ -x $RP ] || { log "hotspot6g: KernelSU resetprop not found; skipped"; return 1; }
   [ "$(getprop ro.csc.countryiso_code)" = IN ] && { log "hotspot6g: CSC country is IN, which already offers 6 GHz"; return 1; }
+  if [ "${S23T_BOOT:-0}" = 1 ] && [ -f $H6_NO ] && [ "$(cat $H6_NO)" = "$(h6_key)" ]; then
+    log "hotspot6g: skipped: this firmware didn't take Samsung's 6 GHz override last time; apply from the module page to try it again"; return 1
+  fi
   $RP $H6_PROP 1
-  h6_offered && { log "hotspot6g: already on"; return 1; }
+  h6_offered && { rm -f $H6_NO; log "hotspot6g: already on"; return 1; }
   H6_SHIP=$(getprop ro.product_ship); [ "$H6_SHIP" = false ] && H6_SHIP=""
   [ -n "$H6_SHIP" ] && $RP ro.product_ship false
   H6_WAIT=1
@@ -2360,8 +2599,9 @@ hotspot6g_post() {
   [ "${H6_WAIT:-0}" = 1 ] || return 0
   RP=/data/adb/ksu/bin/resetprop; n=30; until h6_offered; do n=$((n-1)); [ $n = 0 ] && break; sleep 2; done
   [ -n "$H6_SHIP" ] && $RP ro.product_ship "$H6_SHIP"
-  if h6_offered; then log "hotspot6g: Mobile hotspot > Band now offers 6 GHz (needs WPA3); country unchanged, Samsung Wallet unaffected"
-  else log "hotspot6g: this firmware didn't take Samsung's 6 GHz override; 6 GHz not offered"; fi
+  H6_SHIP=""   # put back: apply_exit has nothing left to do
+  if h6_offered; then rm -f $H6_NO; log "hotspot6g: Mobile hotspot > Band now offers 6 GHz (needs WPA3); country unchanged, Samsung Wallet unaffected"
+  else h6_key > $H6_NO; log "hotspot6g: this firmware didn't take Samsung's 6 GHz override; 6 GHz not offered"; fi
 }
 
 # display: Always On Display auto brightness. The AOD app (BrightnessManager) builds its brightness curve
@@ -2764,9 +3004,23 @@ Without the module: dial *#27663368378# > ETC > MCFG > MCFG HW & SW RELOAD (rewr
 EOF
   log "dual5g: original modem file backed up to $D5G/stock and $D5G_SD"
 }
+# 0 once a SIM is loaded. Gives up after 90 s, or as soon as every slot has said ABSENT for 6 s in a row: with
+# no SIM in the phone every apply waited out the 90 s. A slot that is empty, UNKNOWN or NOT_READY is a SIM
+# still starting, so that keeps waiting. d5g_why says which it was.
+d5g_sim_wait() {
+  d5g_n=90; d5g_ab=0; d5g_why="no SIM is ready"
+  while [ $d5g_n -gt 0 ]; do
+    d5g_s=$(getprop gsm.sim.state)
+    case "$d5g_s" in *LOADED*) return 0 ;; esac
+    case "$d5g_s" in ABSENT,ABSENT|ABSENT,ABSENT,ABSENT) d5g_ab=$((d5g_ab + 1)) ;; *) d5g_ab=0 ;; esac
+    [ $d5g_ab -ge 6 ] && { d5g_why="no SIM in the phone"; return 1; }
+    d5g_n=$((d5g_n - 1)); sleep 1
+  done
+  return 1
+}
 dual5g_apply() {
   mkdir -p $R $D5G
-  wait_for 90 sh -c 'getprop gsm.sim.state | grep -q LOADED' || { log "dual5g: skipped: no SIM is ready"; return 1; }
+  d5g_sim_wait || { log "dual5g: skipped: $d5g_why"; return 1; }
   sleep 3; mccs=$(d5g_mccs)
   [ -n "$mccs" ] || { log "dual5g: skipped: the SIMs report no network code yet (try again later)"; return 1; }
   $EFST get $D5G_F $R/d5g_live.xml 2>>$L || { log "dual5g: can't read $D5G_F from the modem"; return 1; }
@@ -2957,7 +3211,7 @@ apply)
   to_root_cgroup
   if [ "${S23T_LOCKED:-0}" = 1 ] && [ -d $APPLY_LOCK ]; then echo $$ > $APPLY_LOCK/pid   # handed over by start
   else take_lock || { echo "another apply is already running (see $L)" >&2; exit 3; }; fi
-  trap 'rm -rf $APPLY_LOCK' EXIT
+  trap apply_exit EXIT
   [ -e $REMOVED ] && { : > $L; fail "$REMOVED_MSG"; }
   rec_start
   picks=$(migrate_choices "$2")
@@ -2986,12 +3240,24 @@ apply)
   done
   # an older version's patched SystemUI hides the stock md5 the download is keyed by (either tweak needs that download)
   { has chargewatts || has wifi7icon; } && cw_ours $SYSUI && [ -z "$(cw_row)" ] && umount -l $SYSUI
+  [ -f $WIFI_SCAN_WAS ] && scan_back   # a driver swap the phone went down in left Wi-Fi scanning off
   payload_fetch   # before the AirDrop driver swap takes Wi-Fi down
+  # Without its download (payload_fetch says why it didn't come) the driver swap would take Wi-Fi down, find no
+  # module to load and stop the whole apply: leave airdrop out, and wifi7 with it, and go on with the rest.
+  if has airdrop && ! { [ -s $AIR/kiwi_v2.ko ] && [ -s $AIR/mhifix.ko ] && [ -s $AIR/moseyrun ]; }; then
+    log "airdrop: skipped: its files aren't on the phone (the download line above says why); apply again once the phone is online"
+    has wifi7 && log "wifi7: skipped: needs airdrop (the S24 Wi-Fi driver)"
+    unpick airdrop; unpick wifi7
+  fi
   if has airdrop; then
-    wifi_off && WIFI_WAS_OFF=1   # before the driver swap turns it on; wifi7_check turns it back off
+    # before the driver swap turns Wi-Fi on: it goes back off after the swap (wifi7_check does it when it runs)
+    if wifi_off; then WIFI_WAS_OFF=1; elif connected; then WIFI_WAS_CONN=1; fi
     has wifi7 && wifi7_bind   # before the driver loads, so it reads the MLO settings
     airdrop_kernel
-    if has wifi7 && [ "${W7_OFF:-0}" = 0 ]; then [ "${AK_LOADED:-0}" = 1 ] && [ "${W7_INI_NEW:-0}" = 1 ] && wifi7_reload; wifi7_check; fi
+    if has wifi7 && [ "${W7_OFF:-0}" = 0 ]; then [ "${AK_LOADED:-0}" = 1 ] && [ "${W7_INI_NEW:-0}" = 1 ] && wifi7_reload; wifi7_check
+    elif [ "${WIFI_WAS_OFF:-0}" = 1 ] && ! wifi_off; then
+      cmd wifi set-wifi-enabled disabled; log "airdrop: Wi-Fi was off before the apply, so it's off again"
+    fi
   fi
   restart=0
   has airdrop && airdrop_overlays && restart=1
@@ -3158,7 +3424,18 @@ loop)
   # init can't start mosey_server (its .rc isn't loaded on this boot). moseyrun starts it the way
   # mosey.rc does: uid system, groups system+inet, ambient NET_ADMIN/NET_RAW, u:r:mosey_server:s0
   # (as root it fails to open /dev/tun). It's a lazy service that exits when idle: restart it.
-  while true; do $AIR/moseyrun; sleep 1; done
+  # A try that ends with an error inside 2 s never got mosey_server going (its files are gone, as after the
+  # module is removed; or it dies at once). After 30 of those in a row, say so once and try every 5 s, not
+  # every second for the rest of the boot. The first 30 stay a second apart: airdrop_post waits 20 s for it.
+  L=$V/airdrop.log; q=0; said=0
+  while true; do
+    t0=$(cut -d. -f1 /proc/uptime); $AIR/moseyrun; rc=$?
+    if [ $rc != 0 ] && [ $(( $(cut -d. -f1 /proc/uptime) - t0 )) -lt 2 ]; then [ $q -ge 30 ] || q=$((q + 1)); else q=0; fi
+    if [ $q -ge 30 ]; then
+      [ $said = 1 ] || { said=1; log "airdrop: mosey_server isn't starting (it ended with error $rc 30 times in a row); trying every 5 s now"; }
+      sleep 5
+    else sleep 1; fi
+  done
   ;;
 recorder)
   # logcat rotates its own files (-r KB, -n count). It's restarted if it ever ends; -T 1 then starts at
@@ -3187,12 +3464,25 @@ moseyheal)
   # mosey0 next to the new one that can't get it). Then ignore events for 30 s: stopping Mosey deletes
   # mosey0 again, which must not trigger another stop. After a normal share (2026-11-28) Mosey's network went
   # away within about 1 s of mosey0, so the 3 s check doesn't stop Mosey after every share.
+  # A share brings a burst of link events, and each one used to get its own 3 s wait and its own dumpsys, one
+  # after the other. Now the events that follow are taken off the queue until none has come for 3 s (when they
+  # keep coming, for about 6 s, and then the 3 s wait as before), and the burst gets one look.
+  # Its lines go to airdrop.log (and the history the report prints): tweaks.log is the last apply's and ends
+  # with that apply's DONE.
+  L=$V/airdrop.log
+  [ -f $L ] && [ "$(wc -c < $L)" -gt 65536 ] && tail -n 200 $L > $L.t && mv $L.t $L
   while true; do
     last=0
     ip monitor link 2>/dev/null | while IFS= read -r l; do
       case "$l" in *" mosey0:"*) ;; *) continue ;; esac
       now=$(cut -d. -f1 /proc/uptime); [ $((now - last)) -lt 30 ] && continue
-      sleep 3
+      quiet=0
+      while [ $(( $(cut -d. -f1 /proc/uptime) - now )) -lt 3 ]; do
+        [ -n "$(timeout 3 head -n 1)" ] || { quiet=1; break; }
+      done
+      # the look still comes 3 s after the last event read: wait them out when the queue never went quiet,
+      # or went "quiet" at once (ip monitor ended, or no timeout command)
+      [ $quiet = 1 ] && [ $(( $(cut -d. -f1 /proc/uptime) - now )) -ge 3 ] || sleep 3
       # count only Mosey's own Aware networks (other apps can hold one); the agent line has "Uid: <owner>"
       mu=$(stat -c %u /data/data/com.google.android.mosey 2>/dev/null) || continue
       n=$(dumpsys connectivity | grep 'NetworkAgentInfo{network{[0-9]*}.*WIFI_AWARE' | grep -c " Uid: $mu ")
@@ -3495,6 +3785,7 @@ unflag)
     DELETE FROM experiment_states_to_overrides WHERE override_id IN (SELECT override_id FROM flag_overrides WHERE name='$WR_FLAG' AND account_id=0);
     DELETE FROM flag_overrides WHERE name='$WR_FLAG' AND account_id=0; PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null
   am force-stop com.google.android.gms; cat $W/p.db > $DB && rm -f $DB-wal $DB-shm; rm -rf $W
+  rm -f $GMS_MARK $WR_MARK
   s23off_all   # the overrides are gone, so Play services gets its own newer snapshots back
   wr_live && cp $WR_SNAP $R/wr.pb && pb_drop_flag $R/wr.pb $WR_FLAG && cat $R/wr.pb > $WR_SNAP; rm -f $R/wr.pb
   echo "Play services flag overrides removed"
