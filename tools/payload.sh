@@ -15,9 +15,7 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 [ $# = 2 ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 RECIPE=$1; mkdir -p "$2"; OUTDIR=$(cd "$2" && pwd)
-# On a fork's CI the freshly fetched inputs live in that fork's `inputs` release; on main (and locally)
-# they come from upstream. INPUTS_URL can still override both.
-INPUTS_URL=${INPUTS_URL:-https://github.com/${GITHUB_REPOSITORY:-dtechterminal/s23-ultra-tweaks}/releases/download/inputs}
+INPUTS_URL=https://github.com/dtechterminal/s23-ultra-tweaks/releases/download/inputs
 PAYLOAD_URL=$(sed -n 's/^PAYLOAD_URL=//p' device/tweaks.sh | head -n 1)
 CACHE=${INPUTS_CACHE:-$HOME/.cache/s23tweaks-inputs}
 if command -v sha256sum >/dev/null; then sha() { sha256sum "$1" | cut -d' ' -f1; }; else sha() { shasum -a 256 "$1" | cut -d' ' -f1; }; fi
@@ -76,9 +74,12 @@ printf '%s' "$lines" > "$OUTDIR/payloads-lines.txt"
 if [ $status = compare ]; then   # pinned, different bytes: compare the files with the published payload
   mkdir -p "$W/pub"
   for f in $files; do
-    dl "$PAYLOAD_URL/$f" "$W/pub/$f" || die "$f isn't in the payloads release"
+    # pinned (by hand, before CI built payloads) but never published: nothing to compare with; CI's line replaces the pin
+    dl "$PAYLOAD_URL/$f" "$W/pub/$f" || { status=unpublished; break; }
     [ "$(sha "$W/pub/$f")" = "$(pinned "$f")" ] || die "the published $f doesn't match its pin"
   done
+fi
+if [ $status = compare ]; then
   (cd "$W/pub" && python3 -I "$ROOT/tools/pack.py" manifest $files) > "$W/pub.txt"
   (cd "$OUTDIR" && python3 -I "$ROOT/tools/pack.py" manifest $files) > "$W/new.txt"
   if cmp -s "$W/pub.txt" "$W/new.txt"; then status=same-files
@@ -89,5 +90,6 @@ case $status in
   reproduced) echo "$PAYLOAD: byte-identical to its PAYLOADS pin" ;;
   same-files) echo "$PAYLOAD: the same files as the published payload (only the tarball differs)" ;;
   new)        echo "$PAYLOAD: not in PAYLOADS yet. Lines for device/tweaks.sh:"; cat "$OUTDIR/payloads-lines.txt" ;;
+  unpublished) echo "$PAYLOAD: pinned to other bytes, and not in the payloads release. Test this build, then replace the pin with:"; cat "$OUTDIR/payloads-lines.txt" ;;
   differs)    echo "::error::$PAYLOAD: the published payload isn't what $RECIPE builds"; exit 1 ;;
 esac
