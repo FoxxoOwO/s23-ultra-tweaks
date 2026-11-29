@@ -275,7 +275,10 @@ def check_tables():
             copy_of("Play services minimum", m.group(1), re.search(r"^GMS_MIN=(\d+)", tw, re.M).group(1))
         m = re.search(r'\bHKS_MD5="([^"]*)"', inst)
         if m:
-            copy_of("HKS_MD5", sorted(m.group(1).split()), sorted(x for r in hks for x in r[:2]))
+            # like CW_MD5, it also keeps older patched copies, which stay bound while a phone updates
+            lost = sorted({x for r in hks for x in r[:2]} - set(m.group(1).split()))
+            assert not lost, f"install.sh's HKS_MD5 lacks the services.jar md5(s) in HIDEKSU_JARS: {', '.join(lost)}"
+            same.append("HKS_MD5")
         m = re.search(r'\bCW_MD5="([^"]*)"', inst)
         if m:   # it also keeps older patched copies, which stay bound while a phone updates
             lost = sorted({x for r in cw if r[0] == "systemui" for x in r[1:3]} - set(m.group(1).split()))

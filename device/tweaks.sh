@@ -122,7 +122,7 @@ AIR=$PL/airdrop                              # the airdrop/wifi7 download: kerne
 PAYLOAD_URL=https://github.com/dtechterminal/s23-ultra-tweaks/releases/download/payloads-S918WVLU8GZIF
 PAYLOADS="airdrop airdrop-S918WVLU8GZIF-2.tar.gz deed1ee54334dbbf6086d2aa0d194183006826913a662900377f3760d7966e1c
 logvideo logvideo-luts.tar.gz ed688855d75d9ff964a2f9f904cb7189b6adb897940fb61fe3a4c8049c73ecbe
-hideksu:30d17f5d60b0d42585b97a94412f6e12 hideksu-S918WVLU8GZIF.tar.gz 4732e4568d08254b80b60bbeeb1d03673dd259049303e5c43dcda6fe960fa647
+hideksu:30d17f5d60b0d42585b97a94412f6e12 hideksu-S918WVLU8GZIF-2.tar.gz 97d190c645aa8c10f716210286f117f0fce69b3a09501fb3e83223a0c2c0b8ec
 hideksu:7dc62286f9f0675f84459943cdc397b6 hideksu-7dc62286.tar.gz 38d5719706ec67331fb9199b0934e9551ac814f5d2970c1cbfc3099dd286d4e2
 hideksu:c438dd27a76486855d01e74379e13b5d hideksu-c438dd27.tar.gz 0b3f9991d5cb3e46cd8953d8d4e776005ff1a61b30f222aeb6af9ad919745dbf
 camerahdr camerahdr-S918WVLU8GZIF.tar.gz ed4d9be902918d1d014b91d3fd53cec42512f58744a398ec4e0888be04116bcc
@@ -3037,7 +3037,7 @@ KSUJAR=/system/framework/services.jar
 # one it was made from, whatever the firmware name. One row per stock jar: md5 stock, md5 patched, where
 # it came from. tools/hideksupatch.sh makes the payload for another jar and prints its row; each payload
 # is a PAYLOADS line "hideksu:<stock md5>".
-HIDEKSU_JARS="30d17f5d60b0d42585b97a94412f6e12 f4c5966939637df194bb465478234fc3 SM-S918W S918WVLU8GZIF (XAC)
+HIDEKSU_JARS="30d17f5d60b0d42585b97a94412f6e12 d5c7137d150af41dc934594278ebb8a4 SM-S918W S918WVLU8GZIF (XAC)
 7dc62286f9f0675f84459943cdc397b6 a5449f73103be635f03fb6fdaf9f7d98 SM-S918B (INS)
 c438dd27a76486855d01e74379e13b5d f4918c7454965788ecc0c9003cbea941 SM-S918U1"
 # services.jar is bound from our tmpfs (hideksu_apply's, or a test build put there by hand)
