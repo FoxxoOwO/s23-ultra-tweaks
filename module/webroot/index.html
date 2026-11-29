@@ -1620,7 +1620,8 @@ function planBody(ids, warn) {
   row("Turns on", namesOf(ids.filter(i => !isActive(i))));
   row("Already on, applied again", namesOf(ids.filter(isActive)));
   // on now and not picked; Call screening, which an apply never removes, is listed further down
-  const unpicked = IDS.filter(i => isActive(i) && !picked.has(i) && !(TWEAK[i].persist === "remove" && !TWEAK[i].keeps));
+  // and, as in the tray, not one this phone can't take now or one on by other means (notOurs): an apply leaves those alone
+  const unpicked = IDS.filter(i => isActive(i) && !picked.has(i) && available(i) && !notOurs(rowOf(i)) && !(TWEAK[i].persist === "remove" && !TWEAK[i].keeps));
   row("Turns off", namesOf(unpicked.filter(i => !S.stays.includes(i))), "where an apply can; anything left goes at the next restart");
   row("Off only after a restart", namesOf(unpicked.filter(i => S.stays.includes(i))));
   row("Stays on after a restart", kept("unpick"), "turn it off and apply to undo");
