@@ -6,7 +6,7 @@ import re, sys
 p = sys.argv[1]; L = open(p).read().split('\n')
 start = next(i for i, l in enumerate(L) if l.startswith('.method') and ' run()V' in l)
 end = next(i for i in range(start, len(L)) if L[i].startswith('.end method'))
-assert not any('S23Wifi7' in l for l in L[start:end]), 'already hooked'
+assert not any('S23W' in l for l in L[start:end]), 'already hooked'   # S23Watts (v1.8.12-16) or S23Wifi7
 get = re.compile(r'\s*invoke-virtual(/range)? \{.*\}, Lcom/android/systemui/power/feature/charginginfo/ChargingNotificationTextFormatter;'
                  r'->getContentText\(Lcom/android/systemui/power/feature/charginginfo/ChargingInfoRenderModel;\)Ljava/lang/String;')
 hits = [i for i in range(start, end) if get.match(L[i])]
