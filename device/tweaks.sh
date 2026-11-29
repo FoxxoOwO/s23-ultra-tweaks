@@ -118,8 +118,7 @@ AIR=$PL/airdrop                              # the airdrop/wifi7 download: kerne
 # $PAYLOAD_URL when it's picked: tweak, file, SHA-256. A tweak with several lines is one tar split into
 # parts (GitHub caps a file at 2 GB), joined on the phone. A copy in $V/dl/ (the installer can push one)
 # is used first. "tweak:md5" lines are per stock file: only the one whose md5 matches this phone's is
-# fetched (hideksu: one patched services.jar per stock services.jar, see hks_row). A row may have a
-# 4th field with a full URL, for a payload hosted somewhere other than $PAYLOAD_URL (fancam).
+# fetched (hideksu: one patched services.jar per stock services.jar, see hks_row).
 PAYLOAD_URL=https://github.com/dtechterminal/s23-ultra-tweaks/releases/download/payloads-S918WVLU8GZIF
 PAYLOADS="airdrop airdrop-S918WVLU8GZIF-2.tar.gz deed1ee54334dbbf6086d2aa0d194183006826913a662900377f3760d7966e1c
 logvideo logvideo-luts.tar.gz ed688855d75d9ff964a2f9f904cb7189b6adb897940fb61fe3a4c8049c73ecbe
@@ -129,7 +128,7 @@ hideksu:c438dd27a76486855d01e74379e13b5d hideksu-c438dd27.tar.gz 0b3f9991d5cb3e4
 camerahdr camerahdr-S918WVLU8GZIF.tar.gz ed4d9be902918d1d014b91d3fd53cec42512f58744a398ec4e0888be04116bcc
 hdr2023 hdr2023-S918WVLU8GZIF.tar.gz 0f31937af2f04e2edcf1a2319298dfb97e3493aea558be6f3e0070fdb9b37eba
 audioeraser audioeraser-S918WVLU8GZIF.tar.gz a11d2868b3d8ba0121554ea2a31bb65256e0c141c6033c4e6ddb4770f4d11704
-fancam fancam-S918WVLU8GZIF.tar.gz 08e259d5e9df443eb86684f3b3f6ad27217d150d26e92c5685979fa5ec78c827
+fancam fancam-S918WVLU8GZIF.tar.gz 0167d99f7e3deb3b6fab7280f05981ca88496b4cabc234e959983d4bebf1309d
 colortone colortone-S918WVLU8GZIF.tar.gz 4be28f16e3631f1e377ecec9ad2b5b78d1abf8c6a9b971435c7ac12604f75e40
 galaxyai galaxyai-S918WVLU8GZIF.tar.gz 5619aaee7580b985df300dcfca1fadc56bc774f60ebb2af9db975876dfe01c0e
 settingssearch settingssearch-S918WVLU8GZIF.tar.gz bddfa32a08def256b7497730a0e7faecf7b1621655ce0cc85bec423843357042

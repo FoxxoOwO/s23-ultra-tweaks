@@ -1,3 +1,6 @@
+/* SNAP -> TFLite shim for My FanCam on the S23 Ultra.
+ * From https://github.com/Furkan-Tsc/S23Ultra-AI-Feature-Pack
+ * Copyright (c) 2026 Furkan Taşcı. SPDX-License-Identifier: MIT (see LICENSE in this directory). */
 typedef __UINT8_TYPE__ uint8_t;
 typedef __INT32_TYPE__ int32_t;
 typedef __UINT32_TYPE__ uint32_t;
