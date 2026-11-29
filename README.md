@@ -99,9 +99,10 @@ All ten camera tweaks added in this fork — frame-rate unlocks (24 fps, the ext
 - 🧠 **25 · Now Brief, Creative Studio and Call Assist** from the S24 · `galaxyai`
   - Tested on firmware S918WVLU8GZIF (219 MB download)
 - 🔔 **26 · Notification highlights**: Galaxy AI moves the notifications Android thinks important to the top of the panel and summarizes long or repeated chat notifications. The S23 firmware already has the whole feature (the panel code, the Settings pages and the on-phone summarizer in `com.samsung.android.intellivoiceservice`); what it lacks is the AI version flag that switches it on, so the tweak sets that and turns both features on. Summaries run on the phone (no network) when the screen is off and the phone is idle, and need a Samsung account. The model weights are not on this phone (Samsung ships them as `com.samsung.android.offline.language.model` for `sm8650` and newer, not for the S23's `sm8550`), so the switches are on and the pipeline runs but summaries stay empty until Samsung supports this chipset. The tweak also reveals the page the build hides (Notifications → Advanced settings → Notification highlights) by binding a patched copy of the Settings APK, kept on storage, so the switches are visible (so far only for S918BXXUAGZIF's Settings; on other builds the switches are set and the page stays hidden); undo un-picks the tweak · `highlights`
+  - If you want actual notification summaries, see the [NotiHighlights AI alternative in AGENTS.md](AGENTS.md) (MIT LSPosed module that sends notification text to an LLM of your choice, including a local one, in any language).
 - 🔇 **27 · Audio Eraser**: Gallery → video → Edit → remove wind, noise, music or voices · `audioeraser`
   - Tested on firmware S918WVLU8GZIF (34 MB download)
-- 🔎 **28 · Settings search** bar from the S24. Natural-language answers stay off (they need Samsung's Semantic Search Core 4.x) · `settingssearch`
+- 🔎 **28 · Settings search** bar from the S24. Natural-language answers stay off: even after installing Samsung Semantic Core, its embeddings come from an NPU model built for another chip, so the S23 cannot index them · `settingssearch`
   - Tested on firmware S918WVLU8GZIF (10 MB download)
 - 📞 **29 · Call screening** in the Phone app: screening, greeting, voice messages and the AI summary work. **Stays after a reboot** · `callscreen`
   - Tested on firmware S918WVLU8GZIF (3.1 GB download, about 7 GB free while it installs)
@@ -338,8 +339,11 @@ from where it stopped, in the same apply or the next.
   Galaxy Store update of Personal Data Intelligence; after a reboot without it, Galaxy Store offers the
   update again.
 - **settingssearch**: binds the S24's Settings search app (same Samsung signature) over the S23's. The
-  new search bar shows; the natural-language answers stay off, because they need Samsung's Semantic
-  Search Core 4.x and both phones ship only a 1.0 placeholder.
+  new search bar shows; natural-language answers stay off. They need the separate Samsung Semantic Core
+  app (`com.samsung.android.ssco`), which the S23 doesn't ship. Installing it does unlock the feature
+  gate, but its embeddings come from an NPU model compiled for a different chip (SM8650 or Exynos), so
+  indexing never finishes on the S23 and there is no CPU fallback. Only an SM8550 build of Semantic Core
+  would help; none is published. See AGENTS.md → Known dead ends.
 
 <a id="call-screening"></a>
 
