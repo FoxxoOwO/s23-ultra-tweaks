@@ -8,6 +8,6 @@ build() {
   cp "$W/sysui/SystemUI.tail" "$OUT/"
   for a in S918B/AODService_v80.apk store/AODService-8.9.67.3.apk; do
     rm -rf "$W/aod"; tools/chargewatts/build.sh aod "$IN/$a" "$W/aod"
-    cp "$W/aod/AOD.tail" "$OUT/AOD-$(cut -d' ' -f3 "$W/aod/AOD.row").tail"
+    cp "$W"/aod/AOD-*.tail "$OUT/"   # build.sh names it by the patched APK's md5
   done
 }
