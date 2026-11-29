@@ -180,9 +180,22 @@ The workable route comes from a community module: a small `libsnap_tfl.so` that 
 
 Verified on S918BXXUAGZIF with Gallery 16.0.00.36 and Studio 7.6.00.31: the button appears, tracking runs (`VE_SnapTfl: Locator raw_num=10 kept=2..4`, `Reid`, `MCA_HumanPetDetector boxes_map`) and a cropped clip exports; no DSP resets or Studio crash. Detection is rougher than Samsung's and may pick the wrong person. The payload is on the contributor's fork (no push access to upstream), so upstream has to re-upload `fancam-S928BXXS6EZK1-2.tar.gz` and change the 4th field of its `PAYLOADS` row before releasing.
 
+**Upstream note (CI policy added later):** this payload can't be merged as-is — the shim libraries are prebuilt third-party binaries and its URL points at the contributor's fork, both forbidden by the policy below. Accepting the tweak means rebuilding the shim from source in this repo and hosting the payload on this repository's releases.
+
+## Contributions and CI
+
+Contributors send **source and patches only**. Binaries are never taken as prebuilt files from a pull request, and payloads are never downloaded from a fork's releases: a native library that can't be built from source in this repository can't ship. `.github/workflows/build.yml` runs on every push, pull request and version tag:
+
+- **policy** (pull requests, `tools/ci-policy.sh`): a pull request from a fork fails if it adds or modifies a binary file other than the ones CI builds. Any pull request fails if it adds a `PAYLOADS` row whose URL isn't this repository's releases.
+- **native** (`tools/ci-native.sh`): builds `device/files/hidemnt`, `omcdec`, `efstool` and `libC2paDps-shim.so` from `src/` with NDK 28.2.13676358. The build scripts drop the `.comment` section, the only part that differs between the NDK's Linux and macOS hosts, so a build on a Mac is byte-identical to the CI one. A committed copy that a pull request changes but that doesn't match its source build is an error. A copy that is merely stale is a warning. To add a native binary, add its `src/<name>/build.sh` to `TARGETS` in `tools/ci-native.sh` and its path to the workflow's `native` artifact.
+- **module**: builds the zip with `module/build.sh` from the CI-built binaries. It's kept as the `module-zip` artifact of each run.
+- **release** (tags `v*`): checks the tag against `module/module.prop` and attaches the zip to that release, or creates a draft release with it if there's none yet.
+
+Not built by CI: the APKs (`aicore-stub.apk`, `aodbright.apk`, signed with a local key), the kernel modules (they need Samsung's kernel source) and the payloads patched from stock firmware files (`tools/*patch.sh`, `tools/chargewatts`). Those are made by the maintainer from the inputs this guide describes.
+
 ## Releasing
 
-- Build the zip with `module/build.sh`. Bump the version in `CHANGELOG.md`, `install.sh`, `module/module.prop` (version and versionCode) and `module/update.json`.
+- Bump the version in `CHANGELOG.md`, `install.sh`, `module/module.prop` (version and versionCode) and `module/update.json`, then push the tag `v<version>`: CI builds the zip and attaches it to the release (see "Contributions and CI"). `module/build.sh` builds the same zip locally.
 - Publish module releases as normal releases marked **Latest**, not pre-releases. The README links to `releases/latest`, which skips pre-releases. Only the `payloads-<firmware>` releases (tweak files, not the module) stay pre-releases, so they never become Latest.
 
 ## Known dead ends (don't retry)
