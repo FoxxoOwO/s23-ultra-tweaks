@@ -2235,6 +2235,38 @@ natroam_off() {   # delete our override files; 0 if any was removed
 # newer, not the S23's sm8550, so SIS answers pfd is null and no summary appears yet.
 NH_UNDO=$V/undo/noti_intelligence   # the three settings as they were before the first apply
 NH_KEYS="noti_intelligence_summarize_content noti_intelligence_priority_content noti_intelligence_priority_conversation"
+# Now Nudge needs a few more switches than the summary page itself (Furkan-Tsc's One UI 8.5 guide):
+# the Now Brief flags, global enable settings, the first-time/system keys and the SmartSuggestions
+# activities that ship disabled. AutofillPolicyManager also checks the *keyboard* language, not the
+# system locale — cs is not on Samsung's allowlist, so the user has to pick an English subtype.
+NN_UNDO=$V/undo/now_nudge
+NN_KEYS="global/nowbrief_enabled global/smart_suggestions_enabled global/sss_enabled global/now_nudge_enabled system/ai_info_confirmed system/noti_intelligence_priority_conversation secure/noti_intelligence_first_time"
+NN_COMPS="settings.about.developermode.DeveloperModeActivity nudgesettings.NudgeMainSettingsActivity briefsettings.BriefMainSettingsActivity feature.aisuggestion.ui.appwidget.settings.NowBriefWidgetSettingActivity feature.aisuggestion.ui.appwidget.AiSuggestionAppWidgetReceiver"
+nn_apply() {
+  if [ ! -f $NN_UNDO ]; then
+    mkdir -p $V/undo
+    for k in $NN_KEYS; do echo "setting ${k%%/*} ${k#*/} $(settings get ${k%%/*} ${k#*/})" >> $NN_UNDO; done
+    # These activities/receivers ship disabled on the S23; Android has no CLI to read a component's
+    # enabled state, so record the state we know and put it back on un-pick.
+    for c in $NN_COMPS; do echo "component $c disabled" >> $NN_UNDO; done
+  fi
+  ff_set FRAMEWORK_SUPPORT_AI_BRIEF_FOR_UT TRUE
+  ff_set FRAMEWORK_SUPPORT_NOW_BRIEF TRUE
+  for k in $NN_KEYS; do settings put ${k%%/*} ${k#*/} 1; done
+  for c in $NN_COMPS; do pm enable com.samsung.android.smartsuggestions/$c >/dev/null 2>&1 || true; done
+  log "highlights: Now Nudge flags, settings and activities on"
+}
+nn_off() {
+  [ -f $NN_UNDO ] || return 1
+  while read kind a b c; do
+    case "$kind" in
+      setting) [ "$c" = null ] && settings delete "$a" "$b" >/dev/null 2>&1 || settings put "$a" "$b" "$c" >/dev/null 2>&1 ;;
+      component) if [ "$b" = enabled ]; then pm enable com.samsung.android.smartsuggestions/$a >/dev/null 2>&1; else pm disable-user com.samsung.android.smartsuggestions/$a >/dev/null 2>&1; fi ;;
+    esac
+  done < $NN_UNDO
+  rm -f $NN_UNDO
+  return 0
+}
 nh_on() { [ "$(settings get secure noti_intelligence_summarize_content)" = 1 ]; }
 nh_apply() {
   if [ ! -f $NH_UNDO ]; then mkdir -p $V/undo; for k in $NH_KEYS; do echo "$k $(settings get secure $k)" >> $NH_UNDO; done; fi
@@ -2242,12 +2274,14 @@ nh_apply() {
   ff_set COMMON_CONFIG_AI_VERSION 20263
   ff_set FRAMEWORK_SUPPORT_PERSONALIZED_DATA_CORE TRUE
   for k in $NH_KEYS; do settings put secure $k 1; done
+  nn_apply
   nh_on || { log "highlights: couldn't write the notification intelligence settings"; return 1; }
   [ -n "$(nh_row)" ] || log "highlights: no Settings patch for $(getprop ro.build.PDA), so its page stays hidden (the switches above still work)"
   log "highlights: notification priority and summaries on"
 }
 nh_off() {   # 0 if anything we set was still there
   c=1
+  nn_off || true
   if [ -f $NH_UNDO ]; then   # put back what was there before (wideflash's pattern)
     while read k v; do
       if [ "$v" = null ]; then settings delete secure $k >/dev/null 2>&1 && c=0
