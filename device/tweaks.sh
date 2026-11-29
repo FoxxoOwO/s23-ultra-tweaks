@@ -208,9 +208,9 @@ REMOVED_MSG="the module was removed earlier in this boot and that install's chan
 #  - the mark is a file in /dev (gone at a reboot, like the mounts) and is taken off only once restart_framework
 #    has come back. An apply that stops between a mount and the restart leaves it, so the next apply restarts
 #    although it finds everything in place.
-# What can't be known counts as owed: an apply earlier in this boot that kept no account ($RST_KEPT isn't there,
-# but its "applying:" line or its end mark is: an older version's), a bound file with no copy of the phone's own
-# to compare with (keep_stock), and a change to the mounts in those folders that no step owned up to (fw_sig,
+# What can't be known counts as owed: an apply earlier in this boot that kept no account (an older version's:
+# this boot's history has more "applying:" lines than $RST_KEPT counts), a bound file with no copy of the phone's
+# own to compare with (keep_stock), and a change to the mounts in those folders that no step owned up to (fw_sig,
 # taken before the steps and compared after them; $RST_SIG keeps the "before" of an apply that never got to
 # compare). A restart too many costs 30 s; one too few leaves a tweak silently off.
 RST_OWED=/dev/s23tweaks_restart_owed; RST_KEPT=/dev/s23tweaks_restart_kept; RST_SIG=/dev/s23tweaks_restart_sig
@@ -218,23 +218,38 @@ RIL_OWED=/dev/s23tweaks_ril_owed   # the same for the mobile network restart ind
 VK_SET=/dev/s23tweaks_vulkan       # an apply of this boot set the Vulkan renderer (and owed the restart for it)
 owe() { restart=1; grep -qxF "$1" $RST_OWED 2>/dev/null || echo "$1" >> $RST_OWED; }   # owe "<what changed>"
 # fw_sig: what's mounted where the framework reads its files: each mount's id, device, source and place, and the
-# file at each place (inode, size, time), so a file taken off and another put in its place shows too
+# file at each place (inode, size, time), so a file taken off and another put in its place shows too.
+# The list goes out with echo, which the shell does itself. printf is a program of its own on the phone, and
+# Linux refuses to start one with a single argument over 128 KB: a long list would have come out empty, before
+# and after alike, and the compare would have seen no change.
 fw_sig() {
   fs_l=$(awk '$5 ~ /^\/(system|system_ext|product|optics|prism)(\/|$)/ { print $1, $3, $4, $5 }' /proc/self/mountinfo 2>/dev/null)
-  printf '%s\n' "$fs_l"
-  stat -c '%n %i %s %Y' $(printf '%s\n' "$fs_l" | cut -d' ' -f4) 2>/dev/null
+  echo "$fs_l"
+  stat -c '%n %i %s %Y' $(echo "$fs_l" | cut -d' ' -f4) 2>/dev/null
 }
 # mnt_roots PATH: where each mount on PATH comes from (mountinfo's "root" column), the bottom one first
 mnt_roots() { awk -v p="$1" '$5 == p { print $4 }' /proc/self/mountinfo 2>/dev/null; }
+# covered PATH: a mount on PATH itself is what PATH shows. One that is only listed can sit hidden under a layer
+# mounted later on a folder above it: layers_mount puts a copy of it back on top, and once that copy is taken
+# off, PATH shows the phone's own file again while the hidden one stays in the mount table until a reboot. The
+# mount that shows is the last one in the table on PATH or on a folder above it (the table is in the order the
+# mounts were made). When the table can't be read, a listed mount counts as covering.
+covered() {
+  bound "$1" || return 1
+  cv_m=$(awk -v p="$1" '$5 == p || $5 == "/" || index(p, $5 "/") == 1 { m = $5 } END { print m }' /proc/self/mountinfo 2>/dev/null)
+  [ -z "$cv_m" ] || [ "$cv_m" = "$1" ]
+}
 # keep_stock PATH NAME: STOCK = a file holding the phone's own PATH, so an edited copy can be made again without
 # first taking off the one that's bound. With nothing bound on PATH it is PATH's copy in this boot's folder
 # (taken again whenever PATH no longer matches it); with something bound it is the copy taken earlier in this
 # boot. Returns 1, STOCK empty, when PATH is bound and there is no copy (an older version bound it, or another
 # module): what's under the bind can't be read, so the caller takes the bind off, as every apply used to, and
 # owes the restart. layers_mount deletes the copies: a new layer can change what shows under a bound file.
+# "Bound" here is covered, not just listed: after a layer went on above PATH the old bind is listed for the rest
+# of the boot, and going by the list no copy was ever taken again (a framework restart at every apply).
 keep_stock() {
   ly_init; mkdir -p $LY/stock; STOCK=$LY/stock/$2
-  if bound "$1"; then [ -s $STOCK ] && return 0; STOCK=""; return 1; fi
+  if covered "$1"; then [ -s $STOCK ] && return 0; STOCK=""; return 1; fi
   cmp -s "$1" $STOCK 2>/dev/null && return 0
   if cp "$1" $STOCK.new 2>/dev/null && cmp -s "$1" $STOCK.new; then mv -f $STOCK.new $STOCK; return 0; fi
   rm -f $STOCK.new $STOCK; STOCK=$1   # no copy could be kept: nothing covers the file now, so build from it
@@ -290,8 +305,10 @@ pkg_at() {    # pkg_at PACKAGE APK: is it installed with APK as its file (no upd
   if [ -n "$PKGS" ]; then case "$NL$PKGS" in *"${NL}package:$2=$1 versionCode:"*) return 0 ;; esac; return 1; fi
   pm path "$1" 2>/dev/null | grep -q "^package:$2$"
 }
-pkg_code() {  # pkg_code PACKAGE: its versionCode in the list snap_take read (nothing when it isn't in it)
-  printf '%s\n' "$PKGS" | awk -v p="$1" '{ n = $1; sub(/.*=/, "", n); if (n == p) { sub(/^versionCode:/, "", $2); print $2; exit } }'
+# pkg_code PACKAGE: its versionCode in the list snap_take read (nothing when it isn't in it). echo, not printf:
+# the list is 100 KB and more, and as one argument to a program (see fw_sig) a long one came out empty.
+pkg_code() {
+  echo "$PKGS" | awk -v p="$1" '{ n = $1; sub(/.*=/, "", n); if (n == p) { sub(/^versionCode:/, "", $2); print $2; exit } }'
 }
 # cf_ok / ff_ok: the file ends the way an edit needs (why_not asks for 13 tweaks)
 cf_ok() { case "$CF_OK" in 1) return 0 ;; 0) return 1 ;; esac; grep -q '</resources>' $CF 2>/dev/null; }
@@ -1306,7 +1323,7 @@ ff_apply() {
     rm -f $R/ff.new; log "feature flags already on: $ff_what"; return 0
   fi
   owe "feature flags"
-  bound $FF && umount $FF
+  covered $FF && umount $FF   # not one that's only listed, hidden under a layer: there is nothing on top to take off
   mv $R/ff.new $R/floating_feature.xml; chmod 644 $R/floating_feature.xml
   chcon u:object_r:system_file:s0 $R/floating_feature.xml
   mount --bind $R/floating_feature.xml $FF || fail "floating_feature bind mount"
@@ -2209,7 +2226,14 @@ c2pa_stage() {
     cp $C2PA $C2PA_ORIG || return 1
   fi
   [ -s $C2PA_ORIG ] || return 1
-  cp $D/files/libC2paDps-shim.so $C2PA_SHIM || return 1
+  # Copied only when it isn't the same already. From the second apply of a boot on, this is the file bound over
+  # $C2PA: copying it again wrote the bound library afresh (its time changed, which reads as a changed mount in
+  # fw_sig), so every apply with galaxyai restarted the framework. A different one is written over what apps
+  # have loaded, so that is owed before it's touched.
+  if ! cmp -s $D/files/libC2paDps-shim.so $C2PA_SHIM; then
+    bound $C2PA && owe "galaxyai: C2PA library"
+    cp $D/files/libC2paDps-shim.so $C2PA_SHIM || return 1
+  fi
   stage lib64 $C2PA_ORIG
   c2pa=1
 }
@@ -2247,7 +2271,11 @@ LC_APK=languagecore-4.0.01.24.apk
 LC_MD5=994620f3071706391d17ff132ea16c42
 lc_ok() { [ "$(lc_installed)" -ge 400000000 ] 2>/dev/null; }
 lc_installed() {   # Language Core's versionCode (nothing when it isn't installed); probe and status read it from their package list
-  if [ -n "$PKGS" ]; then pkg_code $LC_PKG; return; fi
+  if [ -n "$PKGS" ]; then
+    pkg_has $LC_PKG || return 0
+    li_v=$(pkg_code $LC_PKG); [ -n "$li_v" ] && { echo "$li_v"; return 0; }
+    # in the list, but no number came out of it: ask the phone, as an apply does
+  fi
   dumpsys package $LC_PKG 2>/dev/null | grep -m1 -oE 'versionCode=[0-9]+' | cut -d= -f2
 }
 callscreen_apply() {
@@ -2552,6 +2580,7 @@ csc_unbind() {
   done
   return 0
 }
+csc_bound() { for f in $CSCF $CCF $CUST $PRISM; do bound $f && return 0; done; return 1; }   # one of them has a bind on it
 csc_bind() { cp "$1" $R/$3; chmod 644 $R/$3; chcon u:object_r:vendor_configs_file:s0 $R/$3; mount --bind $R/$3 "$2" || fail "bind $2"; }
 # callrec_make <out> [<file>]: the phone's own stock cscfeature.xml, decoded, with call recording allowed in every
 # FeatureSet (multi-country files have one per country). Refuses a layout it can't edit line by line.
@@ -2584,7 +2613,12 @@ callrec_alone() {
 callrec_apply() {
   mkdir -p $R; cr_keep=0; cr_src=""
   if callrec_alone && keep_stock $CSCF cscfeature.xml; then cr_keep=1; cr_src=$STOCK
-  else owe "callrec: carrier config"; csc_unbind; keep_stock $CSCF cscfeature.xml; fi
+  else
+    # owed only when a bind really comes off: with nothing bound and a file that can't be edited (callrec_make
+    # below) no mount changes at all, and the framework isn't restarted for it
+    csc_bound && owe "callrec: carrier config"
+    csc_unbind; keep_stock $CSCF cscfeature.xml
+  fi
   if ! callrec_make $R/csc_callrec.new $cr_src; then
     [ $cr_keep = 1 ] && { owe "callrec: carrier config"; csc_unbind; }   # as before: the phone's own files show again
     return 1
@@ -2598,6 +2632,7 @@ callrec_apply() {
   fi
   mv -f $R/csc_callrec.new $R/csc_callrec.xml
   chmod 644 $R/csc_callrec.xml; chcon u:object_r:vendor_configs_file:s0 $R/csc_callrec.xml
+  owe "callrec: carrier config"
   mount --bind $R/csc_callrec.xml $CSCF || fail "bind $CSCF"
   log "callrec: call recording on in $SC's carrier config (Phone app > Settings > Record calls)"
 }
@@ -2664,7 +2699,16 @@ india_same() {
   if [ -n "$PRISM" ] && [ -d $PRISM ]; then
     set -- $(mnt_roots $PRISM); [ $# = 1 ] || return 1
     case "$1" in */run/prism) ;; *) return 1 ;; esac
-    for f in $I/prism/*; do n=${f##*/}; case $n in INS_keystrings.dat) n=${SC}_keystrings.dat ;; esac; cmp -s $f $PRISM/$n || return 1; done
+    # india_apply names the INS keystrings after the sales code as it reads then: the phone's own at the first
+    # apply of a boot, INS once the identity is set. Going by the name alone, the second apply of every boot found
+    # the first one's folder "different" and took everything off and on again (framework and mobile network
+    # restart). The folder is india's under either name, and stays as it was bound.
+    for f in $I/prism/*; do n=${f##*/}
+      case $n in
+        INS_keystrings.dat) is_k=0; for k in $PRISM/*_keystrings.dat; do cmp -s $f $k && { is_k=1; break; }; done; [ $is_k = 1 ] || return 1 ;;
+        *) cmp -s $f $PRISM/$n || return 1 ;;
+      esac
+    done
   fi
   return 0
 }
@@ -2997,12 +3041,13 @@ hideksu_apply() {
   [ -f $PL/hideksu/services.jar ] || { log "hideksu: payload missing; skipped"; return 1; }
   hideksu_on && { log "hideksu: patched services.jar already loaded"; return 1; }
   T=/dev/s23tweaks_svc; mkdir -p $T; mounted $T tmpfs || mount -t tmpfs -o mode=755 s23tweaks_svc $T
-  owe "hideksu: services.jar"
-  bound $KSUJAR && umount $KSUJAR 2>/dev/null   # drop any earlier bind so one clean layer remains
+  # owed when a bind comes off and again right before ours goes on, not for an apply that stops at "skipped" below
+  bound $KSUJAR && { owe "hideksu: services.jar"; umount $KSUJAR 2>/dev/null; }   # drop any earlier bind so one clean layer remains
   set -- $(hks_row)
   [ "$(md5 $KSUJAR)" = "$1" ] || { log "hideksu: this phone's services.jar isn't one a patch was made from; skipped"; return 1; }
   [ "$(md5 $PL/hideksu/services.jar)" = $2 ] || { log "hideksu: the downloaded services.jar isn't the one for this phone's; skipped"; return 1; }
   cp $PL/hideksu/services.jar $T/services.jar && chmod 644 $T/services.jar && chcon u:object_r:system_file:s0 $T $T/services.jar || fail "hideksu stage"
+  owe "hideksu: services.jar"
   mount -o bind $T/services.jar $KSUJAR || fail "bind services.jar"
   pidof system_server > $T/ss_at_bind   # hideksu_on: a system_server started after this loaded the jar
   log "hideksu: patched services.jar bound; the KernelSU manager is hidden from apps after the restart"
@@ -3611,20 +3656,25 @@ apply)
   else take_lock || { echo "another apply is already running (see $L)" >&2; exit 3; }; fi
   trap apply_exit EXIT
   # The framework restart's account (see RST_OWED), before this apply's first log line. An apply earlier in this
-  # boot that kept none (an older version's: it left its end mark, or only its "applying:" line) may have stopped
-  # between a mount and the restart: that counts as owed, as does india's mobile network restart.
+  # boot that kept none (an older version's) may have stopped between a mount and the restart: that counts as
+  # owed, as does india's mobile network restart. $RST_KEPT holds how many "applying:" lines of this boot's
+  # history are accounted for; every apply of every version writes one. More of them than that is an apply that
+  # kept no account, whether it ran before this version's first apply of the boot or between two of them (an
+  # older install.sh run from a computer). Without the count: its end mark, or any such line at all.
   restart=0; rst_was=0
-  if [ ! -e $RST_KEPT ]; then
-    { [ -e /dev/s23tweaks_applied ] || grep -q '^[0-9.]* applying:' $HIST 2>/dev/null; } &&
-      { owe "an apply earlier in this boot kept no account of the restart"; : > $RIL_OWED; }
-    : > $RST_KEPT
-  fi
+  rk_n=$(grep -c '^[0-9.]* applying:' $HIST 2>/dev/null); rk_n=${rk_n:-0}; rk_k=$(cat $RST_KEPT 2>/dev/null)
+  case "$rk_k" in
+    ''|*[!0-9]*) [ -e /dev/s23tweaks_applied ] || [ "$rk_n" -gt 0 ] ;;
+    *) [ "$rk_n" -gt "$rk_k" ] ;;
+  esac && { owe "an apply earlier in this boot kept no account of the restart"; : > $RIL_OWED; }
+  echo "$rk_n" > $RST_KEPT
   [ -e $REMOVED ] && { : > $L; fail "$REMOVED_MSG"; }
   rec_start
   picks=$(migrate_choices "$2")
   TWEAKS=" $picks "; : > $L
   [ "$picks" = "$2" ] || log "choices: cam24fps and slowmo4k120 are part of profps now; applying profps"
   log "applying:$TWEAKS"
+  rk_n=$(grep -c '^[0-9.]* applying:' $HIST 2>/dev/null) && echo "$rk_n" > $RST_KEPT   # this apply's own line is accounted for
   [ -n "$picks" ] || log "nothing picked: what an apply can undo is undone; what's mounted stays until a reboot"
   # A saved pick this version doesn't have (the module went back to an older version): the apply at boot leaves
   # it out and takes it off the saved picks. It used to stop there, at every boot, with none of the others
