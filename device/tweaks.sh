@@ -2126,10 +2126,16 @@ fancam_patch() {   # <file> <old string> <new string>; all replacements are <= t
 # /data/local/tmp/mca and drop in their own .so, which the video engine would then dlopen. Stage
 # everything in a root-only directory under $V and bind-mount it over /data/local/tmp/mca: a
 # mountpoint can't be renamed or removed (EBUSY), and everything under it is root-owned.
+fancam_mca_ok() { [ ! -L $FAN_MCA ] && mnt_roots $FAN_MCA | grep -q '/s23tweaks/fancam/mca$'; }
 fancam_mca_bind() {
-  umount -l $FAN_MCA 2>/dev/null || true
+  # Unmount until $FAN_MCA is no longer a mountpoint, so a second apply can't stack a bind on a
+  # failed unmount.
+  while mountpoint -q $FAN_MCA 2>/dev/null; do umount -l $FAN_MCA || break; done
   rm -rf $FAN_MCA; mkdir -p $FAN_MCA
   mount -o bind,ro $FAN_STAGE $FAN_MCA || { log "fancam: couldn't bind the staged directory over $FAN_MCA"; return 1; }
+  # mkdir..mount is a TOCTOU window: shell owns /data/local/tmp and can leave a symlink there,
+  # which mount would follow. Verify the bind landed on $FAN_MCA itself, not through that link.
+  fancam_mca_ok || { umount -l $FAN_MCA 2>/dev/null; log "fancam: $FAN_MCA is not our bind mount; not using it"; return 1; }
 }
 fancam_stage() {
   pl_check fancam $FAN_LIBS || return 1
@@ -2168,6 +2174,7 @@ fancam_stage() {
   return 0
 }
 fancam_bind() {
+  fancam_mca_ok || { log "fancam: $FAN_MCA is not our bind mount; not binding the engine"; return 1; }
   # audioeraser_bind already mounted the engine; replace that bind (bind_file skips equal sizes).
   umount /system/lib64/$VE 2>/dev/null || true
   mount -o bind,ro $R/fancam-ve.so /system/lib64/$VE || { log "fancam: couldn't bind the patched video engine"; return 1; }
@@ -3702,8 +3709,7 @@ is_on() {
     camerahdr) grep -q 'mfhdr.arcsoft.v4' $FF 2>/dev/null && [ -f /system/lib64/liblow_light_hdr.arcsoft.so ] ;;
     audioeraser) [ -f /system/etc/fastScanner.tflite ] ;;
     fancam) bound /system/lib64/$VE && grep -aq "$FAN_NEW" /system/lib64/$VE 2>/dev/null &&
-      [ -f $FAN_MCA/libsnap_tfl.so ] && [ -f $FAN_MCA/libmcactxanalyzer.so ] &&
-      [ -f $FAN_STAGE/libsnap_tfl.so ] && [ -f $FAN_STAGE/libmcactxanalyzer.so ] ;;
+      fancam_mca_ok && [ -f $FAN_MCA/libsnap_tfl.so ] && [ -f $FAN_MCA/libmcactxanalyzer.so ] ;;
     hdr2023) bound /system/lib64/libae_bracket_hdr.arcsoft.so && bound /system/lib64/libhybrid_high_dynamic_range.arcsoft.so ;;
     # only a bind can put a patched Settings there, so without one there's nothing to hash
     colortone) bound $SETTINGS || return 1; sm=$(md5 $SETTINGS); set -- $(ead_row); [ "$sm" = "${3:-none}" ] || [ "$sm" = "$(nh_row | cut -d' ' -f5)" ] ;;
