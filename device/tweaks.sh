@@ -2107,6 +2107,7 @@ audioeraser_bind() {
 # in-place string patches (each no longer than the original) give a byte-identical copy of the layout
 # the shim expects. No patched third-party library or JNI bind is needed.
 FAN_LIBS="libmediacontextanalyzer.so libauto-reframing-arm64-v8a.so libvideo-highlight-arm64-v8a.so"
+FAN_STAGE=$V/fancam/mca   # root-only staging dir; bind-mounted over FAN_MCA
 FAN_MCA=/data/local/tmp/mca
 FAN_OLD=/system/lib64/libmediacontextanalyzer.so
 FAN_NEW=/data/local/tmp/mca/libmcactxanalyzer.so
@@ -2121,30 +2122,14 @@ fancam_patch() {   # <file> <old string> <new string>; all replacements are <= t
   [ "$pad" -gt 0 ] && dd if=/dev/zero of="$fp" bs=1 seek=$((off + ${#fn})) count=$pad conv=notrunc 2>/dev/null
   return 0   # [ pad -gt 0 ] alone would fail (non-zero) when pad == 0
 }
-# /data/local/tmp is writable by `shell`, so anyone with adb shell access can rename the staged
-# directory and drop in their own .so, which the video engine would then load. Record a hash of
-# every staged file when we stage it, and refuse to point the engine at them if any changed.
-FAN_HASH=$V/fancam-hashes
-fancam_files() {
-  printf '%s\n' $FAN_MCA/libmcactxanalyzer.so $FAN_MCA/librefr.so $FAN_MCA/libvhlgt.so \
-    $FAN_MCA/libsnap_tfl.so $FAN_MCA/models/Locator.dlc $FAN_MCA/models/Reid.dlc \
-    $FAN_MCA/models/Detection.dlc $FAN_MCA/models/Pose.dlc $FAN_MCA/models/Keyword.dlc \
-    $R/fancam-ve.so
-}
-fancam_save_hashes() {
-  : > $FAN_HASH.new || return 1
-  for f in $(fancam_files); do
-    h=$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1)
-    [ -n "$h" ] || { rm -f $FAN_HASH.new; return 1; }
-    printf '%s  %s\n' "$h" "$f" >> $FAN_HASH.new
-  done
-  mv -f $FAN_HASH.new $FAN_HASH
-}
-fancam_check_hashes() {
-  [ -f $FAN_HASH ] || return 1
-  while read -r h f; do
-    [ -n "$f" ] && [ "$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1)" = "$h" ] || return 1
-  done < $FAN_HASH
+# /data/local/tmp is writable by `shell`, so anyone with adb shell access can rename a bare
+# /data/local/tmp/mca and drop in their own .so, which the video engine would then dlopen. Stage
+# everything in a root-only directory under $V and bind-mount it over /data/local/tmp/mca: a
+# mountpoint can't be renamed or removed (EBUSY), and everything under it is root-owned.
+fancam_mca_bind() {
+  umount -l $FAN_MCA 2>/dev/null || true
+  rm -rf $FAN_MCA; mkdir -p $FAN_MCA
+  mount -o bind,ro $FAN_STAGE $FAN_MCA || { log "fancam: couldn't bind the staged directory over $FAN_MCA"; return 1; }
 }
 fancam_stage() {
   pl_check fancam $FAN_LIBS || return 1
@@ -2158,20 +2143,20 @@ fancam_stage() {
   # audioeraser_stage already queues this key; adding an absent tag twice would insert it twice.
   has audioeraser || ff_set AUDIO_CONFIG_MULTISOURCE_SEPARATOR '{FastScanning_6, SourceSeparator_4, Version_1.3.0}'
   [ -f $D/files/libsnap_tfl.so ] || { log "fancam: no CI-built libsnap_tfl.so in files/; skipped"; return 1; }
-  mkdir -p $FAN_MCA/models $R
-  cp -f $PL/fancam/libmediacontextanalyzer.so $FAN_MCA/libmcactxanalyzer.so || return 1
-  fancam_patch $FAN_MCA/libmcactxanalyzer.so 'libvideo-highlight-arm64-v8a.so' '/data/local/tmp/mca/libvhlgt.so' || return 1
-  fancam_patch $FAN_MCA/libmcactxanalyzer.so 'libauto-reframing-arm64-v8a.so' '/data/local/tmp/mca/librefr.so' || return 1
-  fancam_patch $FAN_MCA/libmcactxanalyzer.so '/system/etc/mediacontextanalyzer/' '/data/local/tmp/mca/models///////' || return 1
-  fancam_patch $FAN_MCA/libmcactxanalyzer.so '/system/lib64/libsnap_aidl.snap.samsung.so' '/data/local/tmp/mca/libsnap_tfl.so' || return 1
-  cp -f $PL/fancam/libauto-reframing-arm64-v8a.so $FAN_MCA/librefr.so || return 1
-  cp -f $PL/fancam/libvideo-highlight-arm64-v8a.so $FAN_MCA/libvhlgt.so || return 1
-  cp -f $D/files/libsnap_tfl.so $FAN_MCA/ || return 1
-  chmod 755 $FAN_MCA $FAN_MCA/models; chmod 444 $FAN_MCA/*.so
-  chcon u:object_r:system_file:s0 $FAN_MCA $FAN_MCA/models $FAN_MCA/*.so 2>/dev/null || true
-  for dlc in Locator Reid Detection Pose Keyword; do printf 'SNAPTFL_PLACEHLD' > $FAN_MCA/models/$dlc.dlc; done
-  chmod 444 $FAN_MCA/models/*.dlc
-  chcon u:object_r:system_file:s0 $FAN_MCA/models/*.dlc 2>/dev/null || true
+  mkdir -p $FAN_STAGE/models $R
+  cp -f $PL/fancam/libmediacontextanalyzer.so $FAN_STAGE/libmcactxanalyzer.so || return 1
+  fancam_patch $FAN_STAGE/libmcactxanalyzer.so 'libvideo-highlight-arm64-v8a.so' '/data/local/tmp/mca/libvhlgt.so' || return 1
+  fancam_patch $FAN_STAGE/libmcactxanalyzer.so 'libauto-reframing-arm64-v8a.so' '/data/local/tmp/mca/librefr.so' || return 1
+  fancam_patch $FAN_STAGE/libmcactxanalyzer.so '/system/etc/mediacontextanalyzer/' '/data/local/tmp/mca/models///////' || return 1
+  fancam_patch $FAN_STAGE/libmcactxanalyzer.so '/system/lib64/libsnap_aidl.snap.samsung.so' '/data/local/tmp/mca/libsnap_tfl.so' || return 1
+  cp -f $PL/fancam/libauto-reframing-arm64-v8a.so $FAN_STAGE/librefr.so || return 1
+  cp -f $PL/fancam/libvideo-highlight-arm64-v8a.so $FAN_STAGE/libvhlgt.so || return 1
+  cp -f $D/files/libsnap_tfl.so $FAN_STAGE/ || return 1
+  chmod 755 $FAN_STAGE $FAN_STAGE/models; chmod 444 $FAN_STAGE/*.so
+  chcon u:object_r:system_file:s0 $FAN_STAGE $FAN_STAGE/models $FAN_STAGE/*.so 2>/dev/null || true
+  for dlc in Locator Reid Detection Pose Keyword; do printf 'SNAPTFL_PLACEHLD' > $FAN_STAGE/models/$dlc.dlc; done
+  chmod 444 $FAN_STAGE/models/*.dlc
+  chcon u:object_r:system_file:s0 $FAN_STAGE/models/*.dlc 2>/dev/null || true
   # Redirect the one path in the working S24 video engine; both strings are 40 bytes.
   cp -f $PL/audioeraser/$VE $R/fancam-ve.so || return 1
   off=$(LC_ALL=C grep -abo "$FAN_OLD" $R/fancam-ve.so | head -1 | cut -d: -f1)
@@ -2179,11 +2164,10 @@ fancam_stage() {
   printf '%s' "$FAN_NEW" | dd of=$R/fancam-ve.so bs=1 seek=$off conv=notrunc 2>/dev/null
   grep -aq "$FAN_NEW" $R/fancam-ve.so || { log "fancam: couldn't patch the video engine; skipped"; return 1; }
   chmod 644 $R/fancam-ve.so; chcon u:object_r:system_lib_file:s0 $R/fancam-ve.so 2>/dev/null || true
-  fancam_save_hashes || { log "fancam: couldn't record the staged files' hashes; skipped"; return 1; }
+  fancam_mca_bind || return 1
   return 0
 }
 fancam_bind() {
-  fancam_check_hashes || { log "fancam: staged files changed since apply; not binding"; return 1; }
   # audioeraser_bind already mounted the engine; replace that bind (bind_file skips equal sizes).
   umount /system/lib64/$VE 2>/dev/null || true
   mount -o bind,ro $R/fancam-ve.so /system/lib64/$VE || { log "fancam: couldn't bind the patched video engine"; return 1; }
@@ -3718,7 +3702,8 @@ is_on() {
     camerahdr) grep -q 'mfhdr.arcsoft.v4' $FF 2>/dev/null && [ -f /system/lib64/liblow_light_hdr.arcsoft.so ] ;;
     audioeraser) [ -f /system/etc/fastScanner.tflite ] ;;
     fancam) bound /system/lib64/$VE && grep -aq "$FAN_NEW" /system/lib64/$VE 2>/dev/null &&
-      [ -f $FAN_MCA/libsnap_tfl.so ] && [ -f $FAN_MCA/libmcactxanalyzer.so ] ;;
+      [ -f $FAN_MCA/libsnap_tfl.so ] && [ -f $FAN_MCA/libmcactxanalyzer.so ] &&
+      [ -f $FAN_STAGE/libsnap_tfl.so ] && [ -f $FAN_STAGE/libmcactxanalyzer.so ] ;;
     hdr2023) bound /system/lib64/libae_bracket_hdr.arcsoft.so && bound /system/lib64/libhybrid_high_dynamic_range.arcsoft.so ;;
     # only a bind can put a patched Settings there, so without one there's nothing to hash
     colortone) bound $SETTINGS || return 1; sm=$(md5 $SETTINGS); set -- $(ead_row); [ "$sm" = "${3:-none}" ] || [ "$sm" = "$(nh_row | cut -d' ' -f5)" ] ;;
@@ -4199,7 +4184,7 @@ status)
   echo "profps: $(is_on profps && echo on || echo off), Camera $(bound $CAM_APK && echo patched || echo stock), 10x $(cam24_profps_on && echo "unhidden at 25/48/50 fps" || echo hidden)"
   echo "uhd60lenses: $(is_on uhd60lenses && echo "on (0.6x/1x/3x/10x at UHD 60)" || echo off)"
   echo "audioeraser: $([ -f /system/etc/fastScanner.tflite ] && echo on || echo off), engine $(same_size /system/lib64/$VE $PL/audioeraser/$VE && echo S24 || echo stock)"
-  echo "fancam: $(is_on fancam && echo on || echo off), shim $([ -f $FAN_MCA/libsnap_tfl.so ] && echo staged || echo none), engine $(grep -aq "$FAN_NEW" /system/lib64/$VE 2>/dev/null && echo patched || echo stock)"
+  echo "fancam: $(is_on fancam && echo on || echo off), shim $([ -f $FAN_STAGE/libsnap_tfl.so ] && echo staged || echo none), mca $(mountpoint -q $FAN_MCA 2>/dev/null && echo bound || echo plain), engine $(grep -aq "$FAN_NEW" /system/lib64/$VE 2>/dev/null && echo patched || echo stock)"
   echo "colortone: Settings $(bound $SETTINGS && echo patched || echo stock), service $([ -f /system/priv-app/$EAD/$EAD.apk ] && echo on || echo off)"
   echo "galaxyai: $(for p in $GAI_APPS; do n=${p#*/}; printf '%s=%s ' $n "$(same_size /system/$p/$n.apk $PL/galaxyai/$n.apk && echo S24 || echo stock)"; done)C2PA=$(same_size $C2PA $D/files/libC2paDps-shim.so && echo shim || echo stock)"
   echo "chargewatts: $(if cw_on; then echo "lock screen on, AOD $(cw_aod_on && echo on || { [ -n "$(cw_rowof aod "$(aod_apk)")" ] && echo "off (apply again)" || echo "off (this Always On Display version isn't one the patch was made for)"; })"; elif [ -n "$(cw_row)" ] || cw_ours $SYSUI; then echo off; else echo "not available for this SystemUI"; fi)"
@@ -4264,7 +4249,7 @@ cleanup)
   daemon_kill loop moseyheal recorder; pkill mosey_server
   [ $dk = 1 ] && say "helper daemons stopped (AirDrop's Mosey daemon and watcher, the log recorder)"
   rm -f /dev/s23tweaks_efstool
-  rm -rf $FAN_MCA $R/fancam-ve.so; rm -f $FAN_HASH
+  umount -l $FAN_MCA 2>/dev/null || true; rm -rf $FAN_MCA $FAN_STAGE $R/fancam-ve.so
   rm -f /data/adb/service.d/s23tweaks.sh
   cd /; rm -rf $V
   say "done; the next reboot removes what's still mounted"
