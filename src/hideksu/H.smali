@@ -73,6 +73,14 @@
 
     if-nez v1, :cond_2
 
+    const-string v1, "com.google.android.packageinstaller"
+
+    invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v1
+
+    if-nez v1, :cond_2
+
     add-int/lit8 v2, v2, 0x1
 
     goto :goto_0
@@ -159,6 +167,14 @@
     if-nez v1, :cond_exempt
 
     const-string v1, "com.sec.android.app.launcher"
+
+    invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v1
+
+    if-nez v1, :cond_exempt
+
+    const-string v1, "com.google.android.packageinstaller"
 
     invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
 

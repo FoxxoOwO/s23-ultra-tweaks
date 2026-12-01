@@ -6,7 +6,7 @@
 #
 # The patch adds src/hideksu/H.smali and calls it from two places, so the KernelSU manager is hidden from
 # apps both when they query packages and when they launch an activity by explicit component:
-#   - H.f (caller is an app, appId >= 10000, other than df.root, the manager or the Samsung launcher, and
+#   - H.f (caller is an app, appId >= 10000, other than df.root, the manager, the Samsung launcher or the package installer, and
 #     the queried package is the manager) at the top of AppsFilterBase.shouldFilterApplicationInternal,
 #     returning "filtered" when it says so. Covers package queries (getPackageInfo, resolve, query...).
 #   - H.g (same caller/exempt rule, keyed on the resolved activity's package) in
