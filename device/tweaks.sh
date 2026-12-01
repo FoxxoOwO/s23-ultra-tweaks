@@ -3152,18 +3152,53 @@ c438dd27a76486855d01e74379e13b5d db2a7e5f53df80f357ede496f7af95c3 SM-S918U1"
 hks_ours() { grep -F " $KSUJAR " /proc/self/mountinfo 2>/dev/null | grep -q " - tmpfs s23tweaks_svc "; }
 # the row for the services.jar in place now (stock, or our patched copy bound over it)
 hks_row() { m=$(md5 $KSUJAR); echo "$HIDEKSU_JARS" | awk -v m="$m" '$1 == m || $2 == m'; }
+# Compiled code for the patched jar. The stock services.odex is made for the stock jar, so with ours bound
+# system_server ran the whole jar without it: about 28 MB of dex copied into its memory, run by the interpreter
+# and the JIT (more CPU and stutters, worst after a restart). This makes the odex and vdex the firmware's own
+# build would: compiler filter speed-profile, Samsung's profile for services.jar (its methods carried over by
+# name: the profile is keyed to the stock dex), and the class loader context in the stock odex. ART still checks
+# them against the jar and the boot classpath at load and falls back to the jar alone if they don't match.
+# Runs on the little cores at the lowest priority; a few seconds. $KSUJAR must be the stock jar here.
+KSUOAT=/system/framework/oat/arm64
+hks_oat() {
+  A=/apex/com.android.art/bin
+  [ -x $A/dex2oat64 ] && [ -x $A/profman ] && [ -f $KSUOAT/services.odex ] && [ -f $KSUJAR.prof ] ||
+    { log "hideksu: warning: no ART compiler or stock odex here; the framework runs the patched jar without compiled code"; return 1; }
+  ho_clc=$(grep -a -o -m 1 'PCL\[[^]]*\]' $KSUOAT/services.odex | head -n 1 | sed 's/\*[0-9]*//g')
+  ho_bcp=${BOOTCLASSPATH:-$(tr '\0' '\n' < /proc/$(pidof zygote64 | cut -d' ' -f1)/environ 2>/dev/null | sed -n 's/^BOOTCLASSPATH=//p')}
+  [ -n "$ho_clc" ] && [ -n "$ho_bcp" ] || { log "hideksu: warning: couldn't read the stock odex's class path; the framework runs the patched jar without compiled code"; return 1; }
+  $A/profman --profile-file=$KSUJAR.prof --apk=$KSUJAR --dex-location=$KSUJAR --dump-classes-and-methods > $T/prof.txt 2>/dev/null &&
+  $A/profman --create-profile-from=$T/prof.txt --apk=$T/services.jar --dex-location=$KSUJAR --reference-profile-file=$T/services.prof 2>/dev/null &&
+  nice -n 19 $A/dex2oat64 --dex-file=$T/services.jar --dex-location=$KSUJAR --oat-file=$T/services.odex --output-vdex=$T/services.vdex \
+    --instruction-set=arm64 --compiler-filter=speed-profile --profile-file=$T/services.prof --compilation-reason=prebuilt \
+    --boot-image=/apex/com.android.art/javalib/boot.art:/system/framework/boot-framework.art --class-loader-context="$ho_clc" \
+    --runtime-arg -Xbootclasspath:$ho_bcp --runtime-arg -Xbootclasspath-locations:$ho_bcp \
+    --cpu-set=0,1,2 -j3 --runtime-arg -Xms64m --runtime-arg -Xmx1024m > /dev/null 2>&1 &&
+  [ -s $T/services.odex ] && [ -s $T/services.vdex ] &&
+  chmod 644 $T/services.odex $T/services.vdex && chcon u:object_r:system_file:s0 $T/services.odex $T/services.vdex
+  ho_rc=$?; rm -f $T/prof.txt $T/services.prof
+  [ $ho_rc = 0 ] && log "hideksu: compiled code made for the patched jar" ||
+    log "hideksu: warning: compiling the patched jar failed; the framework runs it without compiled code"
+  return $ho_rc
+}
 hideksu_apply() {
   [ -f $PL/hideksu/services.jar ] || { log "hideksu: payload missing; skipped"; return 1; }
   hideksu_on && { log "hideksu: patched services.jar already loaded"; return 1; }
   T=/dev/s23tweaks_svc; mkdir -p $T; mounted $T tmpfs || mount -t tmpfs -o mode=755 s23tweaks_svc $T
   # owed when a bind comes off and again right before ours goes on, not for an apply that stops at "skipped" below
   bound $KSUJAR && { owe "hideksu: services.jar"; umount $KSUJAR 2>/dev/null; }   # drop any earlier bind so one clean layer remains
+  for f in $KSUOAT/services.odex $KSUOAT/services.vdex; do bound $f && umount $f 2>/dev/null; done   # and its compiled code
   set -- $(hks_row)
   [ "$(md5 $KSUJAR)" = "$1" ] || { log "hideksu: this phone's services.jar isn't one a patch was made from; skipped"; return 1; }
   [ "$(md5 $PL/hideksu/services.jar)" = $2 ] || { log "hideksu: the downloaded services.jar isn't the one for this phone's; skipped"; return 1; }
   cp $PL/hideksu/services.jar $T/services.jar && chmod 644 $T/services.jar && chcon u:object_r:system_file:s0 $T $T/services.jar || fail "hideksu stage"
+  hks_oat || rm -f $T/services.odex $T/services.vdex
   owe "hideksu: services.jar"
   mount -o bind $T/services.jar $KSUJAR || fail "bind services.jar"
+  if [ -f $T/services.odex ]; then
+    mount -o bind $T/services.odex $KSUOAT/services.odex && mount -o bind $T/services.vdex $KSUOAT/services.vdex ||
+      { bound $KSUOAT/services.odex && umount $KSUOAT/services.odex; log "hideksu: warning: couldn't bind the compiled code; the framework runs the jar without it"; }
+  fi
   pidof system_server > $T/ss_at_bind   # hideksu_on: a system_server started after this loaded the jar
   log "hideksu: patched services.jar bound; the KernelSU manager is hidden from apps after the restart"
 }
