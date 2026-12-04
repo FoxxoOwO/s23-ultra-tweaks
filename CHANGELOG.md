@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.20
+
+- **Fix: a third apply in one boot that added files to the same folder failed** with *FAILED: overlay on /system/etc (… reboot and apply again)*. Each apply that adds files mounts a new overlay on the folder, stacked on the last one, and Linux allows two; seen on an S918U1 when My FanCam was picked after Audio Eraser and colortone had each added files to /system/etc in the same boot. A new layer on a folder that already has the module's is now one overlay over the stock folder with every earlier layer in it (the stock folder from a private, non-recursive bind of /system), so the depth stays 1. When another module has an overlay on the folder, or the bind can't be made private, it stacks as before. Tested on the S918W (S918WVLU8GZIF), one boot: the boot apply, then + audioeraser, + colortone and a fourth test file each added files to /system/etc; each went on as one overlay over the stock folder ("stock + 1/2/3 earlier"), with no FAILED and every pick on. Before the fix the third failed on the same phone.
+
 ## v1.8.19
 
 - **`chargewatts`, `usbncm` and `applehotspot` are no longer marked experimental.** They have worked on the reference S918W (Charging watts since v1.8.12; USB tethering and the Personal Hotspot element tested with a Mac on macOS 27.2). They stay opt-in: pick them by number, as before.
