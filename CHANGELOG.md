@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.24
+
+- **AirDrop and Wi-Fi 7 on S918BXXSAGZK4** (SM-S918B, the AGZK4 update; #123, also asked in #85 and #121). AGZK4 runs the same GKI kernel build (34343818) as GZIF, so the existing modules load unchanged: `tools/kocompat.py` found 0 symbol CRC mismatches for `kiwi_v2.ko`, `wonder.ko`, `mhifix.ko` and `bwfix.ko` against two phones' AGZK4 modules, and both phones' `amss20.bin` is the same (5,890,112 bytes). A reporter had AirDrop working on an S918B on AGZK4, also after a restart with the boot apply on. `tools/modcmp.py` hasn't been run against AGZK4, and Wi-Fi 7 multi-link is untested there. `S918BXXSAGZK4` is added to `AIRDROP_FW`.
+
 ## v1.8.23
 
 - **`hideksu` on the SM-S9180 (S9180ZHS8GZK4; #85).** CI fetched the firmware from Samsung (its stock `services.jar`, MD5 `5555d2bd3636300e066c91298d9b391d`, is byte for byte the one the reporter attached) and patched it with the same recipe as the other builds (`hideksu-5555d2bd-3.tar.gz`). Tested on an SM-S9180 on that firmware with a manual apply: the patched jar loads, the phone stays up, and banking apps no longer find root. The boot apply (*Turn features back on after a restart*) hasn't been tested on the S9180.

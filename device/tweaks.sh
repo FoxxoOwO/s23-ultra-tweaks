@@ -75,10 +75,11 @@ TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 disp
 GMS_MIN=261125000                            # Play services 26.11, the first with Mosey support
 QS_PKG=com.samsung.android.app.sharelive      # Quick Share: AirDrop is its "Share with Apple devices"
 # Firmware the AirDrop/Wi-Fi 7 kernel modules are checked against (one line each, read by customize.sh).
-# All are One UI 9 build GZIF on GKI kernel 34343818, and their whole Wi-Fi stack (cnss2, mhi, cfg80211,
-# mac80211, ipa) has the same code and symbol CRCs as S918WVLU8GZIF, which the modules are built on.
+# All run GKI kernel 34343818. The GZIF builds' whole Wi-Fi stack (cnss2, mhi, cfg80211, mac80211, ipa) has the
+# same code and symbol CRCs as S918WVLU8GZIF, which the modules are built on. S918BXXSAGZK4 (#123): 0 CRC
+# mismatches (tools/kocompat.py on two phones' modules) and AirDrop tested on an S918B; modcmp not run yet.
 AIRDROP_KBASE=5.15.197-android13-8-34343818-ab
-AIRDROP_FW="S918WVLU8GZIF S918BXXUAGZIF S918U1UEU8GZIF S918USQU8GZIF S918NKSU8GZIF S9180ZHU8GZIF"
+AIRDROP_FW="S918WVLU8GZIF S918BXXUAGZIF S918U1UEU8GZIF S918USQU8GZIF S918NKSU8GZIF S9180ZHU8GZIF S918BXXSAGZK4"
 # KREL: the kernel release, read once (a probe asked uname up to a dozen times). Cleared first: a variable of that
 # name in the caller's environment must not stand in for it.
 KREL=""; PDA=""   # PDA: the firmware name (ro.build.PDA), set by phone_facts

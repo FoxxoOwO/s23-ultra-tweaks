@@ -9,7 +9,7 @@ The tweaks come in six categories. The module page lists them by category with a
 ### 🌐 Connectivity
 
 - 📲 **1 · AirDrop** with iPhones, iPads and Macs: Quick Share → *Share with Apple devices*. **Tested end to end** · `airdrop`
-  - Works on: One UI 9 build **GZIF** on SM-S918W, S918B, S918U1, S918U, S918N or S9180 (tested on the S918W and S918B; 20 MB download)
+  - Works on: One UI 9 build **GZIF** on SM-S918W, S918B, S918U1, S918U, S918N or S9180, and the S918B's **S918BXXSAGZK4** (tested on the S918W and S918B; 20 MB download)
 - 📶 **2 · Wi-Fi 7 multi-link (MLO)** with Wi-Fi 7 routers. Includes AirDrop · `wifi7`
   - Works on: same as AirDrop
 - 📡 **3 · 6 GHz Mobile Hotspot** (Wi-Fi 6E, 160 MHz): Mobile Hotspot → Band → 6 GHz · `hotspot6g`
@@ -517,7 +517,7 @@ items (the flags do nothing on their own; `tweaks.sh unflag` removes just them).
 
 ## ⚠️ Known limitations
 
-- **AirDrop needs One UI 9 build GZIF** (S918WVLU8GZIF, S918BXXUAGZIF, S918U1UEU8GZIF, S918USQU8GZIF, S918NKSU8GZIF or S9180ZHU8GZIF). The modules are built on the S918W kernel. The other five have the same Wi-Fi drivers and the same kernel symbol CRCs, checked with `tools/kocompat.py` and `tools/modcmp.py` against their firmware files, but only the S918W and S918B have been tested on a phone. A different build needs the modules rebuilt (below).
+- **AirDrop needs One UI 9 build GZIF** (S918WVLU8GZIF, S918BXXUAGZIF, S918U1UEU8GZIF, S918USQU8GZIF, S918NKSU8GZIF or S9180ZHU8GZIF), or S918BXXSAGZK4. The modules are built on the S918W kernel. The other five GZIF builds have the same Wi-Fi drivers and the same kernel symbol CRCs, checked with `tools/kocompat.py` and `tools/modcmp.py` against their firmware files, but only the S918W and S918B have been tested on a phone. S918BXXSAGZK4 runs the same kernel build, with 0 symbol CRC mismatches (`tools/kocompat.py` on two phones' modules), and AirDrop was tested on an S918B on it. A different build needs the modules rebuilt (below).
   - **Custom kernels** (untested, opt-in): on one of those builds with a non-Samsung 5.15 android13 kernel, `su -c touch /data/adb/s23tweaks/allow-any-kernel` lets AirDrop and Wi-Fi 7 try anyway. The kernel needs `CONFIG_MODVERSIONS` and must not force module signatures. It still refuses the modules if any kernel symbol they use has a different CRC, and the module then puts the stock Wi-Fi driver back. Delete the file to go back to the check. AirDrop also needs the kernel's stock Wi-Fi stack: a kernel that ships its own `cfg80211.ko` (its `vermagic` isn't `5.15.197-android13-8-34343818-ab…`) makes the S24 driver fail to register, so AirDrop and Wi-Fi 7 are shown as not available there; the 6 GHz hotspot still works (issue #21).
 - **Horizontal lock levels only up to about 20°** and isn't the S26's 360° lock (see [Horizontal lock](#horizontal-lock)).
 - The Wi-Fi link to the PCIe bus stays at Gen2, so very large transfers may be slower than on an S24.
