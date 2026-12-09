@@ -2,7 +2,7 @@
 
 ## v1.8.24
 
-- **AirDrop and Wi-Fi 7 on S918BXXSAGZK4** (SM-S918B, the AGZK4 update; #123, also asked in #85 and #121). AGZK4 runs the same GKI kernel build (34343818) as GZIF, so the existing modules load unchanged: `tools/kocompat.py` found 0 symbol CRC mismatches for `kiwi_v2.ko`, `wonder.ko`, `mhifix.ko` and `bwfix.ko` against two phones' AGZK4 modules, and both phones' `amss20.bin` is the same (5,890,112 bytes). A reporter had AirDrop working on an S918B on AGZK4, also after a restart with the boot apply on. `tools/modcmp.py` hasn't been run against AGZK4, and Wi-Fi 7 multi-link is untested there. `S918BXXSAGZK4` is added to `AIRDROP_FW`.
+- **AirDrop and Wi-Fi 7 on S918BXXSAGZK4** (SM-S918B, the AGZK4 update; #123, also asked in #85 and #121). AGZK4 runs the same GKI kernel build (34343818) as GZIF, so the existing modules load unchanged: `tools/kocompat.py` found 0 symbol CRC mismatches for `kiwi_v2.ko`, `wonder.ko`, `mhifix.ko` and `bwfix.ko` against two phones' AGZK4 modules, and both phones' `amss20.bin` is the same (5,890,112 bytes). Tested with the test build on two S918B phones on AGZK4: the stock modules load without editing, the boot apply (*Turn features back on after a restart*) brings AirDrop and Wi-Fi 7 back, Wi-Fi 7 multi-link connects, and sending to an iPhone works (#123, #131). Receiving from an Apple device wasn't reported. `tools/modcmp.py` hasn't been run against AGZK4. `S918BXXSAGZK4` is added to `AIRDROP_FW`.
 
 ## v1.8.23
 
