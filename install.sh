@@ -14,7 +14,7 @@ set -euo pipefail
 main() {
 REPO=dtechterminal/s23-ultra-tweaks
 VERSION=v1.8.24
-AIRDROP_KBASE=5.15.197-android13-8-34343818-ab; AIRDROP_FW="S918WVLU8GZIF S918BXXUAGZIF S918U1UEU8GZIF S918USQU8GZIF S918NKSU8GZIF S9180ZHU8GZIF S918BXXSAGZK4 S918NKSS8GZK3"   # as in device/tweaks.sh
+AIRDROP_KBASE=5.15.197-android13-8-34343818-ab; AIRDROP_FW="S918WVLU8GZIF S918BXXUAGZIF S918U1UEU8GZIF S918USQU8GZIF S918NKSU8GZIF S9180ZHU8GZIF S918BXXSAGZK4 S918NKSS8GZK3 SC52DOMS1FZK7"   # as in device/tweaks.sh
 PHONE_DIR=/data/adb/s23tweaks          # state (and the code, when the module isn't installed)
 MODULE_DIR=/data/adb/modules/s23_ultra_tweaks
 APPLY_LOCK=/dev/s23tweaks_apply.lock   # holds the pid of the apply that is running (as in device/tweaks.sh)
@@ -83,7 +83,7 @@ model=$(sh_ getprop ro.product.model); build=$(sh_ getprop ro.build.PDA); csc=$(
 kernel=$(sh_ uname -r); android=$(sh_ getprop ro.build.version.release)
 [ -n "$model" ] || die "the phone didn't answer. Unlock it, check the USB debugging prompt, and run this again."
 say "Phone: $model, firmware $build ($csc), Android $android"
-case "$model" in SM-S918*) ;; *) die "this is for the Galaxy S23 Ultra (SM-S918*), not $model" ;; esac
+case "$model" in SM-S918*|SC-52D) ;; *) die "this is for the Galaxy S23 Ultra (SM-S918*), not $model" ;; esac
 
 # ---- root ----
 root_ok() { [ "$(sh_ 'su -c id -u' 2>/dev/null)" = 0 ]; }

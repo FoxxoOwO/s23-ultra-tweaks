@@ -79,8 +79,9 @@ QS_PKG=com.samsung.android.app.sharelive      # Quick Share: AirDrop is its "Sha
 # same code and symbol CRCs as S918WVLU8GZIF, which the modules are built on. S918BXXSAGZK4 (#123): 0 CRC
 # mismatches (tools/kocompat.py on two phones' modules) and AirDrop tested on an S918B; modcmp not run yet.
 # S918NKSS8GZK3 (#124): 0 CRC mismatches (kocompat on the phone's modules), amss20.bin same as AGZK4's; untested.
+# SC52DOMS1FZK7 (Docomo SC-52D, #127): 0 CRC mismatches (kocompat on the reporter's modules), same amss20.bin as AGZK4.
 AIRDROP_KBASE=5.15.197-android13-8-34343818-ab
-AIRDROP_FW="S918WVLU8GZIF S918BXXUAGZIF S918U1UEU8GZIF S918USQU8GZIF S918NKSU8GZIF S9180ZHU8GZIF S918BXXSAGZK4 S918NKSS8GZK3"
+AIRDROP_FW="S918WVLU8GZIF S918BXXUAGZIF S918U1UEU8GZIF S918USQU8GZIF S918NKSU8GZIF S9180ZHU8GZIF S918BXXSAGZK4 S918NKSS8GZK3 SC52DOMS1FZK7"
 # KREL: the kernel release, read once (a probe asked uname up to a dozen times). Cleared first: a variable of that
 # name in the caller's environment must not stand in for it.
 KREL=""; PDA=""   # PDA: the firmware name (ro.build.PDA), set by phone_facts
@@ -4351,7 +4352,7 @@ gms_code() {
 }
 # why_not TWEAK: print why it can't run on this phone (nothing if it can). Needs phone_facts.
 why_not() {
-  case "$model" in SM-S918*) ;; *) echo "this is for the Galaxy S23 Ultra (SM-S918*), not $model"; return ;; esac
+  case "$model" in SM-S918*|SC-52D) ;; *) echo "this is for the Galaxy S23 Ultra (SM-S918*), not $model"; return ;; esac
   case $1 in
     airdrop|wifi7)
       if ! kernel_supported; then
