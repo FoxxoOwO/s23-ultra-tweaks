@@ -2,6 +2,7 @@
 
 ## v1.8.25
 
+- **AirDrop and Wi-Fi 7 on S918NKSS8GZK3** (SM-S918N, the GZK3 update; #124). GZK3 runs the same GKI kernel build (34343818) as GZIF, so the existing modules are used unchanged: `tools/kocompat.py` found 0 symbol CRC mismatches for `kiwi_v2.ko`, `wonder.ko`, `mhifix.ko` and `bwfix.ko` against the reporter's stock modules, and their `amss20.bin` is byte-identical to S918BXXSAGZK4's (5,890,112 bytes, md5 `a5a7b32b…`). `tools/modcmp.py` wasn't run. Not tested on a phone yet. `S918NKSS8GZK3` is added to `AIRDROP_FW`.
 - **Clearer reason when AirDrop and Wi-Fi 7 are unavailable on a custom kernel** (#133). On a supported firmware with a kernel that isn't Samsung's stock one, the module page and the installer said "needs firmware ..." although the firmware was in the list. They now say the kernel is the reason and point to the untested `allow-any-kernel` opt-in. Only the message changes.
 - **Hide root on S918NKSS8GZK3** (SM-S918N, Korea, KOO; #124). A patched `services.jar` built by CI from the stock one in Samsung's `S918NKSS8GZK3` firmware (md5 `c1384c86`, the same file as on the reporter's phone). The firmware line now uses the phone's real modem version (`S918NKSU8GZIF`), which Samsung's server needed before it would serve the firmware.
 
