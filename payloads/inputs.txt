@@ -33,6 +33,8 @@ S9180/services.jar        S9180  system:system/framework/services.jar           
 S918W-GZK4/services.jar   S918W-GZK4 system:system/framework/services.jar                        5a6f9318d22980c7384f3a11a15eb149b084caf1c88bb29c09df3bdfc62869ec
 S918U1-GZK4/services.jar  S918U1-GZK4 system:system/framework/services.jar                       590116b0617d13a2955b07f1ec15978cc380f9524ea2415323ab506363cfad18
 S918N-GZK3/services.jar   S918N-GZK3 system:system/framework/services.jar                        8ec25ddac1f9bd6f6b1570addf7827375794a3819e191a3cb88d746f5220a18e
+S918N-GZK3/SystemUI.apk   S918N-GZK3 system_ext:priv-app/SystemUI/SystemUI.apk                   -
+S918N-GZK3/AODService_v80.apk S918N-GZK3 system:system/priv-app/AODService_v80/AODService_v80.apk -
 # camerahdr
 S918W-BWKA/libhigh_dynamic_range.arcsoft.so                S918W-BWKA system:system/lib64/libhigh_dynamic_range.arcsoft.so                          2996bbdc81e056a00e1112146ee297b827a2ab6e7660137e143afd514ce8f693
 S918W-BWKA/liblow_light_hdr.arcsoft.so                     S918W-BWKA system:system/lib64/liblow_light_hdr.arcsoft.so                               ee0590d50715809313ed0bd8dee2502b2400b29e32b9d65a82ff6d518fd79827
