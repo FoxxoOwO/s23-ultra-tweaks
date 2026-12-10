@@ -4348,7 +4348,13 @@ why_not() {
   case "$model" in SM-S918*) ;; *) echo "this is for the Galaxy S23 Ultra (SM-S918*), not $model"; return ;; esac
   case $1 in
     airdrop|wifi7)
-      kernel_supported || { echo "needs firmware $(echo $AIRDROP_FW | sed 's/ /, /g') (this phone runs $build)"; return; }
+      if ! kernel_supported; then
+        # #133: on a listed firmware, only the kernel can be the reason (a custom kernel)
+        case " $AIRDROP_FW " in
+          *" $build "*) echo "this kernel ($KREL) isn't Samsung's stock kernel for $build; for a custom kernel, touch $V/allow-any-kernel (untested)" ;;
+          *) echo "needs firmware $(echo $AIRDROP_FW | sed 's/ /, /g') (this phone runs $build)" ;;
+        esac; return
+      fi
       if ! kernel_stock && ! cfg80211_stock; then
         echo "this kernel ships its own Wi-Fi stack (cfg80211.ko built for $(cfg80211_vermagic | grep . || echo "an unknown kernel"), not $AIRDROP_KBASE*), which the S24 Wi-Fi driver can't register with; the 6 GHz hotspot still works"; return
       fi

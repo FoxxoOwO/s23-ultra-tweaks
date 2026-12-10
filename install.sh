@@ -211,7 +211,9 @@ else
   k_ok=0; for f in $AIRDROP_FW; do if [ "$kernel" = "$AIRDROP_KBASE$f" ]; then k_ok=1; fi; done
   # the custom-kernel opt-in (kernel_override in device/tweaks.sh)
   case "$kernel" in 5.15.*-android13-*) if [ "$(sh_ 'su -c "[ -f /data/adb/s23tweaks/allow-any-kernel ] && echo y"')" = y ] && [[ " $AIRDROP_FW " == *" $build "* ]]; then k_ok=1; fi ;; esac
-  [ $k_ok = 1 ] || { can_airdrop=0; why_airdrop="needs firmware ${AIRDROP_FW// /, } (this phone runs $build)"; }
+  if [ $k_ok = 0 ] && [[ " $AIRDROP_FW " == *" $build "* ]]; then
+    can_airdrop=0; why_airdrop="this kernel ($kernel) isn't Samsung's stock kernel for $build; for a custom kernel, see allow-any-kernel in the guide (untested)"
+  elif [ $k_ok = 0 ]; then can_airdrop=0; why_airdrop="needs firmware ${AIRDROP_FW// /, } (this phone runs $build)"; fi
   [ "${gms:-0}" -ge 261125000 ] || { can_airdrop=0; why_airdrop="needs Google Play services 26.11 or newer"; }
   # callrec edits the phone's own carrier config (any sales code); india swaps in the INS files of One UI 9
   can_rec=1; why_rec=""
