@@ -144,7 +144,8 @@ settingssearch settingssearch-S918WVLU8GZIF.tar.gz bddfa32a08def256b7497730a0e7f
 callscreen callscreen-S918WVLU8GZIF.tar.partaa 6a8d141557050e738b3a805d741463aae46b9322732bdd3039d836c0d116af9a
 callscreen callscreen-S918WVLU8GZIF.tar.partab 3335ea84794746040513e4297175736d792a19f378187d7b970c4058bc421025
 chargewatts:adcea3e330bb75ab20c8a3602d5a3a65 chargewatts-S918WVLU8GZIF-5.tar.gz e359297b48c69f921f4b54a52f0c018787fd67167402d1272c730a5d954ffc34
-chargewatts:fbd2cd7e81ccce52bf1f4720f973ddb7 chargewatts-S918BXXUAGZIF-4.tar.gz cef9e649277c32fc7b300fb701b2b115404cc756d30f0612aa5a4f40d85c70a2"
+chargewatts:fbd2cd7e81ccce52bf1f4720f973ddb7 chargewatts-S918BXXUAGZIF-4.tar.gz cef9e649277c32fc7b300fb701b2b115404cc756d30f0612aa5a4f40d85c70a2
+chargewatts:9d3a90880399e5cba90b0d7bb29982ef chargewatts-S918NKSS8GZK3.tar.gz a79fa46cd46a57bc6de0d89387b973e124e5b38c50fc05a322591ddbc15c226b"
 SETTINGS=/system/priv-app/SecSettings/SecSettings.apk
 # colortone: firmware, md5 of its SecSettings.apk, md5 with files/SecSettings-ead-<firmware>.patch applied
 # (tools/eadpatch.py makes the patch and prints both for another firmware's APK)
@@ -3835,7 +3836,9 @@ CW_ROWS="systemui adcea3e330bb75ab20c8a3602d5a3a65 030c2e854baf05a2ad929da5aed96
 aod 8765be536661cd4f6f8c2e29a6006766 90f34f5d1af98bea2e5ed71594f73339 52326400 8.9.65.90
 aod ea75116a19018c6cb95a0701f506522c 5516690875ece0aa5c48c6f70d72f403 40398848 8.9.67.3
 systemui fbd2cd7e81ccce52bf1f4720f973ddb7 e11054e2fc01140485fd3eaeeb09a775 95891456 S918BXXUAGZIF
-aod cb572b0e9e3fcdfd7416af8a116ff4cb bba34e790b4ced94f36f13871d36baca 52326400 8.9.65.90"
+aod cb572b0e9e3fcdfd7416af8a116ff4cb bba34e790b4ced94f36f13871d36baca 52326400 8.9.65.90
+systemui 9d3a90880399e5cba90b0d7bb29982ef ce8b3fe0d263283323b52578393efbb4 68894720 S918NKSS8GZK3
+aod c1388ca616344d91949e65884b1fe013 8f619c1e95cc8188befff004ea68084d 52326400 S918NKSS8GZK3"
 AOD_SYS=/system/priv-app/AODService_v80/AODService_v80.apk
 aod_apk() { pm path $AOD_PKG 2>/dev/null | sed -n 's/^package://p' | head -n 1; }
 cw_rowof() { m=$(md5 "$2"); echo "$CW_ROWS" | awk -v k=$1 -v m="$m" '$1 == k && ($2 == m || $3 == m)'; }   # cw_rowof <kind> <apk>
