@@ -80,8 +80,9 @@ QS_PKG=com.samsung.android.app.sharelive      # Quick Share: AirDrop is its "Sha
 # mismatches (tools/kocompat.py on two phones' modules) and AirDrop tested on an S918B; modcmp not run yet.
 # S918NKSS8GZK3 (#124): 0 CRC mismatches (kocompat on the phone's modules), amss20.bin same as AGZK4's; untested.
 # SC52DOMS1FZK7 (Docomo SC-52D, #127): 0 CRC mismatches (kocompat on the reporter's modules), same amss20.bin as AGZK4.
+# S9180ZHS8GZK4 (#142): 0 CRC mismatches (kocompat on the reporter's modules), same amss20.bin as AGZK4; untested.
 AIRDROP_KBASE=5.15.197-android13-8-34343818-ab
-AIRDROP_FW="S918WVLU8GZIF S918BXXUAGZIF S918U1UEU8GZIF S918USQU8GZIF S918NKSU8GZIF S9180ZHU8GZIF S918BXXSAGZK4 S918NKSS8GZK3 SC52DOMS1FZK7"
+AIRDROP_FW="S918WVLU8GZIF S918BXXUAGZIF S918U1UEU8GZIF S918USQU8GZIF S918NKSU8GZIF S9180ZHU8GZIF S918BXXSAGZK4 S918NKSS8GZK3 SC52DOMS1FZK7 S9180ZHS8GZK4"
 # KREL: the kernel release, read once (a probe asked uname up to a dozen times). Cleared first: a variable of that
 # name in the caller's environment must not stand in for it.
 KREL=""; PDA=""   # PDA: the firmware name (ro.build.PDA), set by phone_facts

@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.26
+
+- **AirDrop and Wi-Fi 7 on S9180ZHS8GZK4** (SM-S9180, the GZK4 update; #142). GZK4 runs the same GKI kernel build (34343818) as GZIF, so the existing modules are used unchanged: `tools/kocompat.py` found 0 symbol CRC mismatches for `kiwi_v2.ko`, `wonder.ko`, `mhifix.ko` and `bwfix.ko` against the reporter's stock modules, and their `amss20.bin` is byte-identical to S918BXXSAGZK4's (5,890,112 bytes, md5 `a5a7b32b…`). `tools/modcmp.py` wasn't run. Not tested on a phone yet. `S9180ZHS8GZK4` is added to `AIRDROP_FW`.
+
 ## v1.8.25
 
 - **AirDrop and Wi-Fi 7 on S918NKSS8GZK3** (SM-S918N, the GZK3 update; #124). GZK3 runs the same GKI kernel build (34343818) as GZIF, so the existing modules are used unchanged: `tools/kocompat.py` found 0 symbol CRC mismatches for `kiwi_v2.ko`, `wonder.ko`, `mhifix.ko` and `bwfix.ko` against the reporter's stock modules, and their `amss20.bin` is byte-identical to S918BXXSAGZK4's (5,890,112 bytes, md5 `a5a7b32b…`). `tools/modcmp.py` wasn't run. The reporter's test build loaded the modules and Wi-Fi reconnected; sharing with an Apple device is untested. `S918NKSS8GZK3` is added to `AIRDROP_FW`.
