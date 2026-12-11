@@ -137,6 +137,7 @@ hideksu:c438dd27a76486855d01e74379e13b5d hideksu-c438dd27-3.tar.gz 8613b381d3ce9
 hideksu:80e4e864af2fb04dc0290a00d639821d hideksu-80e4e864-3.tar.gz 8a4e365663cf2afe2baab7dab87911df01e6dd8b8bb007996c770f05550cf4c7
 hideksu:5555d2bd3636300e066c91298d9b391d hideksu-5555d2bd-3.tar.gz 0f501f09dc94c5bf09c117d2870405a3132c443d14bd5e9dda27ffb1598f1058
 hideksu:c1384c86ca46dd1e9d946b56f23e74b4 hideksu-c1384c86-3.tar.gz d6670e932d068308eafdd0c33979d50d64529619a93c2d29958a586fae484d3b
+hideksu:e8abde9aafab90d6bed1a81006922289 hideksu-e8abde9a-3.tar.gz 007e96ddcd1ba4b99c26d2e09ced88a67cbc9668f83a2add5419a75c3df1b874
 camerahdr camerahdr-S918WVLU8GZIF.tar.gz ed4d9be902918d1d014b91d3fd53cec42512f58744a398ec4e0888be04116bcc
 hdr2023 hdr2023-S918WVLU8GZIF.tar.gz 0f31937af2f04e2edcf1a2319298dfb97e3493aea558be6f3e0070fdb9b37eba
 audioeraser audioeraser-S918WVLU8GZIF.tar.gz a11d2868b3d8ba0121554ea2a31bb65256e0c141c6033c4e6ddb4770f4d11704
@@ -3706,7 +3707,8 @@ HIDEKSU_JARS="30d17f5d60b0d42585b97a94412f6e12 fb5a27141c0ed605264460c5aba0cd53 
 c438dd27a76486855d01e74379e13b5d 163e0c3bcae291cd4ad08df1e5ec2fb5 SM-S918U1
 80e4e864af2fb04dc0290a00d639821d 72c99ea2a9a640c9f8a31a710fd7a40a SM-S918B S918BXXSAGZK4
 5555d2bd3636300e066c91298d9b391d c88be23ed6cc382db0fb6e29727ae11b SM-S9180 S9180ZHS8GZK4
-c1384c86ca46dd1e9d946b56f23e74b4 f8133741eddde37f1421ae5b65b31513 SM-S918N S918NKSS8GZK3"
+c1384c86ca46dd1e9d946b56f23e74b4 f8133741eddde37f1421ae5b65b31513 SM-S918N S918NKSS8GZK3
+e8abde9aafab90d6bed1a81006922289 811b97e4b5deb371224c29a0d1a521ad SC-52D SC52DOMS1FZK7"
 # services.jar is bound from our tmpfs (hideksu_apply's, or a test build put there by hand)
 hks_ours() { grep -F " $KSUJAR " /proc/self/mountinfo 2>/dev/null | grep -q " - tmpfs s23tweaks_svc "; }
 # the row for the services.jar in place now (stock, or our patched copy bound over it)
