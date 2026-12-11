@@ -1,0 +1,151 @@
+"""Host checks for the aptX HD profiles and the S918U1 patch."""
+
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class AptxHdTests(unittest.TestCase):
+    def shell(self, body, *args):
+        script = (ROOT / "device/tweaks.sh").read_text()
+        block = script.split("# aptX HD (experimental):", 1)[1].split("# Super steady's", 1)[0]
+        result = subprocess.run(
+            ["sh", "-c", "# aptX HD (experimental):" + block + "\n" + body, "test", *map(str, args)],
+            text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_profiles_keep_b_and_select_u1_with_priority(self):
+        result = self.shell("""
+            rmodel=SM-S918B build=S918BXXSAGZK4
+            ax_profile
+            echo "$AX_PATCH $AX_STOCK_HASH $AX_PRIORITY"
+            rmodel=SM-S918U1 build=S918U1UEU8GZIF
+            ax_profile
+            echo "$AX_PATCH $AX_STOCK_HASH $AX_PRIORITY"
+            build=S918U1UEU8UNKNOWN
+            ! ax_profile
+        """)
+        self.assertEqual(result.splitlines(), [
+            "libbluetooth_jni-aptxhd-S918BXXSAGZK4.patch c4064afd6508ad8e73b966e4f5c380b2 -",
+            "libbluetooth_jni-aptxhd-S918U1UEU8GZIF.patch "
+            "2d68e5b0baeed136073836d0f241957fa10280f73990319090ec6e33d841af2c 4001",
+        ])
+
+    @unittest.skipUnless(os.getenv("S23T_APTXHD_U1_STOCK"), "local stock ELF not supplied")
+    def test_patch_matches_the_u1_elf_tested_with_bti031(self):
+        stock = Path(os.environ["S23T_APTXHD_U1_STOCK"])
+        with tempfile.TemporaryDirectory() as tmp:
+            patched = Path(tmp) / "patched.so"
+            self.shell("""
+                D=$1
+                md5() { md5sum "$1" | cut -d' ' -f1; }
+                rmodel=SM-S918U1 build=S918U1UEU8GZIF
+                ax_profile && ax_patch_copy "$2" "$3"
+            """, ROOT / "device", stock, patched)
+            self.assertEqual(hashlib.sha256(patched.read_bytes()).hexdigest(),
+                             "8a8adb9e60e2506b4a7a5c88a9d1d5d899625ecdaa352b2133bf4d1320a1b943")
+
+    def test_u1_refuses_an_unknown_input_before_copying_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "unknown.so"
+            source.write_bytes(b"a different firmware")
+            patched = Path(tmp) / "patched.so"
+            self.shell("""
+                D=$1
+                rmodel=SM-S918U1 build=S918U1UEU8GZIF
+                ax_profile && ! ax_patch_copy "$2" "$3"
+            """, ROOT / "device", source, patched)
+            self.assertFalse(patched.exists())
+
+    def test_u1_runtime_property_rollback_distinguishes_absent_and_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.shell("""
+                AX_RUNTIME=$1
+                AX_RP=test_resetprop
+                owe() { :; }
+                getprop() {
+                    if [ "$#" = 1 ]; then
+                        [ "$1" != "$AX_PRI" ] || printf '%s\\n' "$priority"
+                    else
+                        [ "$priority_present" = no ] || printf '[%s]: [%s]\\n' "$AX_PRI" "$priority"
+                        printf '[%s]: [%s]\\n' "$AX_PROP" "$cap"
+                    fi
+                }
+                test_resetprop() {
+                    [ "$1" = -n ] || return 1
+                    case "$2" in
+                        --delete) [ "$3" = "$AX_PRI" ] || return 1; priority_present=no; priority= ;;
+                        "$AX_PRI") priority_present=yes; priority=$3 ;;
+                        "$AX_PROP") cap=$3 ;;
+                        *) return 1 ;;
+                    esac
+                }
+                priority_present=no priority= cap=
+                ax_runtime_set "$AX_PRI" 4001 "$AX_RUNTIME/priority" &&
+                    ax_runtime_set "$AX_PROP" "$AX_U1_CAP" "$AX_RUNTIME/offload" &&
+                    ax_runtime_off || exit 1
+                echo "$priority_present:$priority:$cap"
+            """, tmp)
+            self.assertEqual(result, "no::\n")
+
+    def test_off_leaves_another_modules_mount_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.shell("""
+                AX_RUNTIME=$1 AX_UNDO=$1/persistent
+                ax_target() { echo /apex/other/libbluetooth_jni.so; }
+                bound() { return 0; }
+                ax_same_file() { return 1; }
+                umount() { echo 'touched foreign mount'; return 1; }
+                ax_init_namespace() { return 0; }
+                aptxhd_off
+            """, tmp)
+            self.assertEqual(result, "")
+
+    def test_apply_refuses_a_private_namespace(self):
+        result = self.shell("""
+            aptxhd_why() { :; }
+            ax_profile() { return 0; }
+            ax_init_namespace() { return 1; }
+            ax_target() { echo 'unexpected: mount target inspected'; }
+            log() { echo "$*"; }
+            ! aptxhd_apply
+        """)
+        self.assertEqual(result, "aptxhd: apply needs init's mount namespace\n")
+
+    def test_u1_rolls_back_only_when_stock_is_confirmed_loaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.shell("""
+                AX_RUNTIME=$1
+                ax_profile() { AX_PRIORITY=4001; AX_STOCK_HASH=stock; }
+                ax_init_namespace() { return 0; }
+                ax_owned() { return 0; }
+                ax_target() { echo /path; }
+                aptxhd_is_on() { return 1; }
+                ax_bt_pid() { echo 12; }
+                ax_bt_mapped() { return "$mapping_missing"; }
+                ax_file_hash() { echo stock; }
+                aptxhd_off() { echo rollback; }
+                log() { echo "$*"; }
+                mapping_missing=1
+                aptxhd_check_u1
+                mapping_missing=0
+                aptxhd_check_u1
+            """, tmp)
+            self.assertEqual(result.splitlines(), [
+                "aptxhd: Bluetooth mapping pending; verify when Bluetooth is on",
+                "aptxhd: Bluetooth still mapped stock after restart; rolling back the U1 profile",
+                "rollback",
+            ])
+            self.assertTrue((Path(tmp) / "bind-failed").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
