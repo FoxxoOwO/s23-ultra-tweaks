@@ -2,6 +2,8 @@
 
 ## v1.8.27
 
+- **aptX HD (`aptxhd`, pick it by number).** Enables the aptX HD codec Samsung disables in `isSupportedCodecSs()`: one byte patched in the phone's own `libbluetooth_jni.so` (exact MD5 checked; the patched copy is made on the phone) plus `aptx_hd` in the A2DP offload capability property. Software encoding and hardware offload at 48 kHz / 24-bit as reported in #141; registration verified on SM-S918BXXSAGZK4.
+
 - **`wifi7` is no longer offered on S9180ZHS8GZK4** (SM-S9180; #142). With `wifi7` on, the S24 `wpa_supplicant` connected (`11be`) but the connection barely worked on 2.4 and 5 GHz, with or without a VPN ad blocker: pages stalled, DNS failed, Android showed "no internet". The log showed the driver rejecting the supplicant's private commands (`errno:524`). The module page now shows `wifi7` as not available on that firmware and the apply skips it; `airdrop` is unchanged and doesn't need it.
 - **Hide root on SC52DOMS1FZK7** (Docomo SC-52D; #127). A patched `services.jar` built by CI from the stock one in Samsung's `SC52DOMS1FZK7` firmware (md5 `e8abde9a`, the same file as on the reporter's phone). The reporter's test build stayed up: the patched jar was compiled and bound, the framework restarted cleanly, and their banking and root-checker apps no longer found root. Not tested on our phone.
 ## v1.8.26
