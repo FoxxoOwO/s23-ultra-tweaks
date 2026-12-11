@@ -2250,14 +2250,23 @@ AX_PATCHED_MD5=2b22dd2a14c88c2c97fc9784eb54dccc
 AX_UNDO=$V/undo/aptxhd_cap
 AX_PROP=persist.bluetooth.samsung.a2dp_offload.cap
 ax_target() { readlink -f $AX_LIB; }
-ax_cap_on() {
+ax_cap_on() {   # 0 if it set the property (saving what was there first)
   cap=$(getprop $AX_PROP)
-  case "$cap" in *aptx_hd*) ;; *) [ -n "$cap" ] && setprop $AX_PROP "$cap-aptx_hd" || setprop $AX_PROP aptx_hd ;; esac
+  case "$cap" in *aptx_hd*) return 1 ;; esac
+  [ -f $AX_UNDO ] || { mkdir -p $V/undo; getprop $AX_PROP > $AX_UNDO; }
+  [ -n "$cap" ] && setprop $AX_PROP "$cap-aptx_hd" || setprop $AX_PROP aptx_hd
+}
+ax_cap_off() {   # put the offload caps back as they were; 0 if it changed
+  [ -f $AX_UNDO ] || return 1
+  setprop $AX_PROP "$(cat $AX_UNDO)"; rm -f $AX_UNDO
 }
 aptxhd_apply() {
   t=$(ax_target); [ -n "$t" ] && [ -f "$t" ] || { log "aptxhd: no Bluetooth library at $AX_LIB; skipped"; return 1; }
   sm=$(md5 $AX_LIB)
-  if [ "$sm" = $AX_PATCHED_MD5 ]; then ax_cap_on; owe "aptxhd: Bluetooth library"; log "aptxhd: already on"; return 0; fi
+  if [ "$sm" = $AX_PATCHED_MD5 ]; then
+    ax_cap_on && owe "aptxhd: Bluetooth library"   # only a changed property needs the restart
+    log "aptxhd: already on"; return 0
+  fi
   [ "$sm" = $AX_STOCK_MD5 ] || { log "aptxhd: Bluetooth library isn't the build the patch was made for (md5 $sm); skipped"; return 1; }
   P=$V/libbluetooth_jni.aptxhd.so
   if [ "$(md5 $P 2>/dev/null)" != $AX_PATCHED_MD5 ]; then
@@ -2268,8 +2277,7 @@ aptxhd_apply() {
     mv $P.new $P || { rm -f $P.new; log "aptxhd: couldn't replace $P"; return 1; }
     log "aptxhd: patched copy made from the phone's own Bluetooth library"
   fi
-  chown 0:0 $P; chmod 644 $P; chcon u:object_r:system_file:s0 $P 2>/dev/null || true
-  [ -f $AX_UNDO ] || { mkdir -p $V/undo; getprop $AX_PROP > $AX_UNDO; }
+  chown 0:0 $P; chmod 644 $P; chcon --reference=$t $P 2>/dev/null || true
   ax_cap_on
   mount -o bind,ro $P $t || { log "aptxhd: couldn't bind the patched Bluetooth library; skipped"; return 1; }
   owe "aptxhd: Bluetooth library"
@@ -2278,9 +2286,16 @@ aptxhd_apply() {
     log "aptxhd: Separate app sound (MultiSound) is on: aptX HD hardware offload needs it off"
 }
 aptxhd_off() {
-  [ -f $AX_UNDO ] || [ "$(md5 $AX_LIB 2>/dev/null)" = $AX_PATCHED_MD5 ] || return 0
-  t=$(ax_target); [ -n "$t" ] && bound $t && umount $t
-  if [ -f $AX_UNDO ]; then setprop $AX_PROP "$(cat $AX_UNDO)"; rm -f $AX_UNDO; fi
+  t=$(ax_target); bp=0; [ -n "$t" ] && bound $t && bp=1
+  [ -f $AX_UNDO ] || [ $bp = 1 ] || return 0
+  if [ $bp = 1 ]; then
+    while bound $t; do umount -l $t || break; done   # the Bluetooth process has the library mapped
+    if bound $t; then
+      log "aptxhd: the patched Bluetooth library is still bound; it stays until a reboot (the saved offload caps are kept)"
+      return 1
+    fi
+  fi
+  ax_cap_off
   owe "aptxhd: Bluetooth library"
   log "aptxhd: off (stock Bluetooth library and properties back; the framework restart applies it)"
 }
@@ -5163,6 +5178,7 @@ cleanup)
     if dual5g_restore; then say "dual5g: original modem file restored"
     else say "dual5g: COULD NOT restore the modem file; the original stays in $D5G_SD"; cp -r $D5G $D5G_SD/state 2>/dev/null; fi
   fi
+  ax_cap_off && say "aptxhd: A2DP offload caps back as they were"
   nh_off && say "highlights: notification intelligence settings back to stock"
   rambler_off && say "rambler: Gboard's flag overrides restored"
   un_off && say "usbncm: USB tethering uses RNDIS again"
