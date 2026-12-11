@@ -4363,6 +4363,10 @@ why_not() {
           *) echo "needs firmware $(echo $AIRDROP_FW | sed 's/ /, /g') (this phone runs $build)" ;;
         esac; return
       fi
+      # #142: on S9180ZHS8GZK4 the S24 supplicant connects but traffic barely flows (DNS fails, pages stall) on 2.4 and 5 GHz
+      if [ $1 = wifi7 ] && [ "$build" = S9180ZHS8GZK4 ]; then
+        echo "the S24 Wi-Fi 7 supplicant leaves Wi-Fi without a working connection on $build (#142); AirDrop works without it"; return
+      fi
       if ! kernel_stock && ! cfg80211_stock; then
         echo "this kernel ships its own Wi-Fi stack (cfg80211.ko built for $(cfg80211_vermagic | grep . || echo "an unknown kernel"), not $AIRDROP_KBASE*), which the S24 Wi-Fi driver can't register with; the 6 GHz hotspot still works"; return
       fi
