@@ -2,7 +2,7 @@
 
 ## v1.8.28
 
-- **aptX HD (`aptxhd`, pick it by number).** Enables the aptX HD codec Samsung disables in `isSupportedCodecSs()`: one byte patched in the phone's own `libbluetooth_jni.so` (exact MD5 checked; the patched copy is made on the phone) plus `aptx_hd` in the A2DP offload capability property. Software encoding and hardware offload at 48 kHz / 24-bit as reported in #141; registration verified on SM-S918BXXSAGZK4.
+- **aptX HD (`aptxhd`, pick it by number).** Patches the phone's own `libbluetooth_jni.so` using exact model, firmware and library hashes, and adds `aptx_hd` to the A2DP offload capability property. Codec registration was verified on the SM-S918B (`S918BXXSAGZK4`). The experimental SM-S918U1 (`S918U1UEU8GZIF`) profile uses the ELF and runtime properties tested for software encoding and hardware offload in #141; this fork's pre-restart mount strategy still needs validation on that model.
 
 ## v1.8.27
 
