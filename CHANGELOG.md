@@ -2,7 +2,7 @@
 
 ## v1.8.26
 
-- **AirDrop and Wi-Fi 7 on S9180ZHS8GZK4** (SM-S9180, the GZK4 update; #142). GZK4 runs the same GKI kernel build (34343818) as GZIF, so the existing modules are used unchanged: `tools/kocompat.py` found 0 symbol CRC mismatches for `kiwi_v2.ko`, `wonder.ko`, `mhifix.ko` and `bwfix.ko` against the reporter's stock modules, and their `amss20.bin` is byte-identical to S918BXXSAGZK4's (5,890,112 bytes, md5 `a5a7b32b…`). `tools/modcmp.py` wasn't run. Not tested on a phone yet. `S9180ZHS8GZK4` is added to `AIRDROP_FW`.
+- **AirDrop and Wi-Fi 7 on S9180ZHS8GZK4** (SM-S9180, the GZK4 update; #142). GZK4 runs the same GKI kernel build (34343818) as GZIF, so the existing modules are used unchanged: `tools/kocompat.py` found 0 symbol CRC mismatches for `kiwi_v2.ko`, `wonder.ko`, `mhifix.ko` and `bwfix.ko` against the reporter's stock modules, and their `amss20.bin` is byte-identical to S918BXXSAGZK4's (5,890,112 bytes, md5 `a5a7b32b…`). `tools/modcmp.py` wasn't run. The reporter's test build stayed up, Wi-Fi reconnected and receiving a photo from an iPhone worked. With `wifi7` on, their Wi-Fi 7 router (ASUS) connected but showed "no internet", while without `wifi7` it connects as Wi-Fi 6; this is still being looked into, so leave `wifi7` off if you see it. `S9180ZHS8GZK4` is added to `AIRDROP_FW`.
 
 ## v1.8.25
 
