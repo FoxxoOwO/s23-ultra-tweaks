@@ -120,6 +120,59 @@ class AptxHdTests(unittest.TestCase):
         """)
         self.assertEqual(result, "aptxhd: apply needs init's mount namespace\n")
 
+    def apply_b(self, failure="none"):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = self.shell("""
+                V=$1 AX_UNDO=$1/undo/aptxhd_cap
+                AX_IMAGE=$1/copy.so
+                failure=$2 rmodel=SM-S918B build=S918BXXSAGZK4
+                cap=$AX_BASE_CAP mounted=0
+                ax_init_namespace() { return 0; }
+                aptxhd_why() { :; }
+                ax_target() { echo /stock.so; }
+                ax_owned() { [ "$mounted" = 1 ]; }
+                bound() { ax_owned "$1"; }
+                ax_file_hash() { echo "$AX_PATCHED_HASH"; }
+                chmod() { :; }
+                chown() { :; }
+                ls() {
+                    [ "$*" = "-Z /stock.so" ] && [ "$failure" != stock_label ] || return 1
+                    echo 'u:object_r:system_lib_file:s0 /stock.so'
+                }
+                set_meta() {
+                    [ "$1" = "$AX_IMAGE" ] && [ "$2" = 644 ] && [ "$3" = u:object_r:system_lib_file:s0 ] || return 1
+                    echo 'label the copy'
+                    [ "$failure" != copy_label ]
+                }
+                chcon() { return 1; }  # Toybox rejects --reference.
+                mount() {
+                    echo 'bind the copy'
+                    [ "$failure" != mount ] && mounted=1
+                }
+                getprop() { echo "$cap"; }
+                setprop() { echo 'write the property'; cap=$2; }
+                owe() { :; }
+                log() { :; }
+                dumpsys() { :; }
+                aptxhd_apply; echo "rc=$? cap=$cap"
+            """, tmp, failure)
+            return output.splitlines(), (Path(tmp) / "undo/aptxhd_cap").exists()
+
+    def test_b_labels_and_mounts_before_enabling_offload(self):
+        self.assertEqual(self.apply_b(), ([
+            "label the copy", "bind the copy", "write the property", "rc=0 cap=sbc-aptx-ssc-hifi-aptx_hd",
+        ], True))
+
+    def test_b_refuses_to_mount_when_label_is_missing_or_cannot_be_set(self):
+        for failure, operations in (("stock_label", []), ("copy_label", ["label the copy"])):
+            with self.subTest(failure=failure):
+                self.assertEqual(self.apply_b(failure), (operations + ["rc=1 cap=sbc-aptx-ssc-hifi"], False))
+
+    def test_b_leaves_offload_property_and_undo_untouched_when_mount_fails(self):
+        self.assertEqual(self.apply_b("mount"), ([
+            "label the copy", "bind the copy", "rc=1 cap=sbc-aptx-ssc-hifi",
+        ], False))
+
     def test_u1_rolls_back_only_when_stock_is_confirmed_loaded(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = self.shell("""

@@ -2417,12 +2417,19 @@ aptxhd_apply() {
       fi
     fi
     chmod 644 "$AX_IMAGE" || return 1
-    owe "aptxhd: Bluetooth library" || return 1
     if [ "$AX_PRIORITY" = - ]; then
-      chown 0:0 "$AX_IMAGE" || return 1
-      chcon --reference="$ax_dst" "$AX_IMAGE" 2>/dev/null || true
-      mount -o bind,ro "$AX_IMAGE" "$ax_dst" || return 1
+      ax_label=$(ls -Z "$ax_dst") || ax_label=
+      ax_label=${ax_label%% *}
+      if [ -z "$ax_label" ] || [ "$ax_label" = '?' ] ||
+         ! chown 0:0 "$AX_IMAGE" || ! set_meta "$AX_IMAGE" 644 "$ax_label"; then
+        log "aptxhd: could not label the patched Bluetooth library; skipped"
+        return 1
+      fi
+      owe "aptxhd: Bluetooth library" || return 1
+      mount -o bind,ro "$AX_IMAGE" "$ax_dst" ||
+        { log "aptxhd: could not bind the patched Bluetooth library; skipped"; return 1; }
     else
+      owe "aptxhd: Bluetooth library" || return 1
       chown 1000:1000 "$AX_IMAGE" && chcon u:object_r:system_lib_file:s0 "$AX_IMAGE" &&
         "$AX_BB" mount -i -o bind "$AX_IMAGE" "$ax_dst" || return 1
       if ! "$AX_BB" mount -i -o remount,bind,ro "$AX_IMAGE" "$ax_dst"; then
@@ -2434,6 +2441,7 @@ aptxhd_apply() {
     ax_owned "$ax_dst" || { log "aptxhd: could not verify the new bind"; return 1; }
     log "aptxhd: patched library staged; Bluetooth reloads it after the framework restart"
   fi
+  # Set offload capabilities only once our patched library is bound.
   if [ "$AX_PRIORITY" = - ]; then
     ax_cap_on; ax_rc=$?
   elif ax_runtime_set "$AX_PRI" "$AX_PRIORITY" "$AX_RUNTIME/priority" &&
