@@ -4507,7 +4507,7 @@ is_on() {
     zoomrocker) bound $CF && grep -q 'name="SUPPORT_VIDEO_MODE_ZOOM_ROCKER" value="true"' $CF 2>/dev/null ;;
     camlab) bound $CF && [ -n "$(camlab_on)" ] ;;
     videosoftening) grep -q '<SEC_FLOATING_FEATURE_CAMERA_SUPPORT_VIDEO_SOFTENING>TRUE<' $FF 2>/dev/null ;;
-    photoopts) grep -q '<SEC_FLOATING_FEATURE_CAMERA_SUPPORT_MOTIONPHOTO_AUTO_TRIM_MODE>TRUE<' $FF 2>/dev/null && grep -q 'COLOR_ENHANCE' $FF 2>/dev/null ;;
+    photoopts) grep -q '<SEC_FLOATING_FEATURE_CAMERA_SUPPORT_MOTIONPHOTO_AUTO_TRIM_MODE>TRUE<' $FF 2>/dev/null && { ! grep -q 'DOCUMENTSCAN_SOLUTIONS' $FF 2>/dev/null || grep -q 'COLOR_ENHANCE' $FF 2>/dev/null; } ;;
     afcontrol) grep -q '<SEC_FLOATING_FEATURE_CAMERA_SUPPORT_AFSPEED>TRUE<' $FF 2>/dev/null && grep -q '<SEC_FLOATING_FEATURE_CAMERA_SUPPORT_AFSENSITIVITY>TRUE<' $FF 2>/dev/null ;;
     aelimit) grep -q '<SEC_FLOATING_FEATURE_CAMERA_SUPPORT_AUTO_EXPOSURE_LIMIT>TRUE<' $FF 2>/dev/null ;;
     slowmoaf) bound $CF && grep -q 'name="SUPPORT_SLOW_MOTION_AF_DURING_RECORDING" value="true"' $CF 2>/dev/null && grep -q '<SEC_FLOATING_FEATURE_CAMERA_SUPPORT_AF_DURING_SLOWMOTION_RECORDING>TRUE<' $FF 2>/dev/null ;;
@@ -4771,7 +4771,8 @@ $CF_PROFPS"
     ff_set CAMERA_CONFIG_MOTIONPHOTO_DEFAULT_SOUND_TYPE camera_shutter
     ff_set CAMERA_CONFIG_SINGLE_PORTRAIT_DISTORTION_CORRECTION 'YUV,DPD'
     ds=$(grep -o '<SEC_FLOATING_FEATURE_CAMERA_DOCUMENTSCAN_SOLUTIONS>[^<]*' $FF 2>/dev/null | sed 's/.*>//')
-    case "$ds" in *COLOR_ENHANCE*) ;; *) [ -n "$ds" ] && ff_set CAMERA_DOCUMENTSCAN_SOLUTIONS "$ds,COLOR_ENHANCE" ;; esac
+    ds=${ds%,COLOR_ENHANCE}   # ours, from the bound copy of an earlier apply this boot; ff_apply rebuilds from stock
+    case ",$ds," in *,COLOR_ENHANCE,*) ;; *) [ -n "$ds" ] && ff_set CAMERA_DOCUMENTSCAN_SOLUTIONS "$ds,COLOR_ENHANCE" ;; esac
   fi
   # (the camera driver's files, logvideo's, tenbit's and camextras', and its restart are cam_job's)
   # Bixby barge-in (untested): talk over Bixby while it answers, as on the S24
