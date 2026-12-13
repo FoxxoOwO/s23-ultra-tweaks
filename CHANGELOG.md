@@ -2,7 +2,7 @@
 
 ## v1.8.28
 
-- **Charging speed in watts and the Wi-Fi 7 icon on S918BXXSAGZK4** (SM-S918B, the AGZK4 update; #157). A `chargewatts` payload built by CI from the firmware's stock `SystemUI.apk` (md5 `91aa54cb`) and built-in `AODService_v80.apk` (md5 `76bc5be9`), the same files as on the reporter's phone, plus the Galaxy Store AOD 8.9.67.3 tail every model gets. Untested on our phone.
+- **Charging speed in watts and the Wi-Fi 7 icon on S918BXXSAGZK4** (SM-S918B, the AGZK4 update; #157). A `chargewatts` payload built by CI from the firmware's stock `SystemUI.apk` (md5 `91aa54cb`) and built-in `AODService_v80.apk` (md5 `76bc5be9`), the same files as on the reporter's phone, plus the Galaxy Store AOD 8.9.67.3 tail every model gets. The reporter's test build showed the watts while charging. Not tested on our phone; the Wi-Fi 7 icon is unconfirmed.
 
 ## v1.8.27
 
