@@ -35,9 +35,7 @@ for f in module.prop customize.sh post-fs-data.sh service.sh action.sh uninstall
   [ -f "$M/$f" ] || die "module/$f missing"; cp "$M/$f" "$S/"
 done
 cp -R "$M/webroot" "$S/webroot"   # the two folders copied whole: tools/release.sh refuses ignored files in them
-# tweaks.sh gets the version it belongs to (CODE_VER): stock KernelSU updates module.prop before the code (#120)
-grep -q '^CODE_VER=$' "$ROOT/device/tweaks.sh" || die "device/tweaks.sh has no empty CODE_VER= line"
-awk -v v="$VER" '!f && $0 == "CODE_VER=" { print "CODE_VER=" v; f = 1; next } { print }' "$ROOT/device/tweaks.sh" > "$S/tweaks.sh"
+cp "$ROOT/device/tweaks.sh" "$S/"
 cp -R "$ROOT/device/files" "$S/files"
 
 # clean: no macOS metadata; modes as customize.sh sets them on the phone

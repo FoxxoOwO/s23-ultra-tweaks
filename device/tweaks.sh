@@ -63,9 +63,6 @@ D=$(cd "$(dirname "$0")" && pwd)            # code: this script and files/
 V=${S23T_STATE:-/data/adb/s23tweaks}         # state: choices, logs, backups, autostart flag
 mkdir -p $V; L=$V/tweaks.log; R=$V/run
 [ -f $D/module.prop ] && MODULE=1 || MODULE=0
-# The module version this file belongs to. module/build.sh writes it into the zip's copy; module.prop can't say it:
-# stock KernelSU's "module install" updates only module.prop here and runs the new code after a full restart (#120).
-CODE_VER=
 APPLY_LOCK=/dev/s23tweaks_apply.lock         # /dev is tmpfs: locks never survive a reboot
 # The apply lock is a directory holding the owner's pid. A lock whose owner is gone (killed apply)
 # counts as free, so a crash can't block every later apply until the next reboot.
@@ -388,10 +385,10 @@ daemon_kill() {
 }
 # A helper daemon keeps running the code of the module version that started it. After an update, a soft reboot
 # doesn't end them and an apply left them running, so the old code ran until the next full restart (#120). dver_set NAME
-# records which version started it (in /dev: gone at a reboot, with the daemons), dver_ok NAME says it's this code's
-# version, and daemon_fresh NAME... ends the ones running without it, for the caller to start again.
-dver_set() { mod_ver > /dev/s23tweaks_dver.$1; }
-dver_ok() { [ "$(cat /dev/s23tweaks_dver.$1 2>/dev/null)" = "$(mod_ver)" ]; }
+# records which code started it (code_id; in /dev: gone at a reboot, with the daemons), dver_ok NAME says it's this
+# code, and daemon_fresh NAME... ends the ones running other code, for the caller to start again.
+dver_set() { code_id > /dev/s23tweaks_dver.$1; }
+dver_ok() { [ "$(cat /dev/s23tweaks_dver.$1 2>/dev/null)" = "$(code_id)" ]; }
 daemon_fresh() {
   for df_n in "$@"; do
     running $df_n || continue
@@ -4544,27 +4541,23 @@ restart_framework() {
 }
 
 # ---------- Why a tweak can't run on this phone, and whether it's on (probe, apply log) ----------
-# mod_ver: the version of the code that runs (CODE_VER; module.prop's for a copy module/build.sh didn't build)
-prop_ver() { sed -n 's/^version=//p' "$1" 2>/dev/null | head -n 1; }
-mod_ver() { if [ $MODULE = 1 ]; then echo "${CODE_VER:-$(prop_ver $D/module.prop)}"; else echo "script (install.sh)"; fi; }
-# update_ver: the version KernelSU has installed that this boot can't run yet (empty if none). Stock KernelSU's
-# "module install" writes the new module to /data/adb/modules_update/<id> and updates only module.prop here, so
-# until a full restart this file, and every apply, is still the old version's code (seen on the S918W, KernelSU
-# LKM). KernelSU Next swaps the whole folder: CODE_VER is the new version then, and nothing is pending.
+mod_ver() { if [ $MODULE = 1 ]; then grep -m1 '^version=' $D/module.prop | cut -d= -f2; else echo "script (install.sh)"; fi; }
+# Which code is which goes by this file's MD5, not by module.prop's version (#120): stock KernelSU's "module install"
+# writes the new module to /data/adb/modules_update/<id> and updates only module.prop here, so until a full restart
+# module.prop names the new version while this file, and every apply, is still the old one (seen on the S918W,
+# KernelSU LKM). KernelSU Next swaps the whole folder at once. The MD5 also tells two builds of one version apart.
+code_id() { md5 $D/tweaks.sh; }
+# update_ver: the version KernelSU has installed that this boot can't run yet (empty if none). An apply can't load it.
 update_ver() {
-  [ $MODULE = 1 ] && [ -n "$CODE_VER" ] || return 0
-  uv_id=$(sed -n 's/^id=//p' $D/module.prop | head -n 1)
-  for uv_p in ${uv_id:+/data/adb/modules_update/$uv_id/module.prop} $D/module.prop; do
-    uv_v=$(prop_ver $uv_p)
-    [ -n "$uv_v" ] && [ "$uv_v" != "$CODE_VER" ] && { echo "$uv_v"; return 0; }
-  done
-  return 0
+  [ $MODULE = 1 ] || return 0
+  uv_d=/data/adb/modules_update/$(grep -m1 '^id=' $D/module.prop | cut -d= -f2)
+  [ -f $uv_d/tweaks.sh ] && [ "$(md5 $uv_d/tweaks.sh)" != "$(code_id)" ] || return 0
+  uv_v=$(grep -m1 '^version=' $uv_d/module.prop 2>/dev/null | cut -d= -f2); echo "${uv_v:-a new version}"
 }
-# applied_old: this boot's tweaks were applied by another version than this code's. A soft reboot after an update
-# runs no apply (service.sh runs at a full boot only), so the old apply stays in effect (#120). An apply by a
-# version from before this check wrote no applied.ver: that counts as another version too. With an update still
-# waiting for a full restart (update_ver) an apply can't help: it would run this same code again.
-applied_old() { [ $MODULE = 1 ] && [ -e /dev/s23tweaks_applied ] && [ "$(cat $V/applied.ver 2>/dev/null)" != "$(mod_ver)" ]; }
+# applied_old: this boot's tweaks were applied by other code than this file. A soft reboot after an update runs no
+# apply (service.sh runs at a full boot only), so the old apply stays in effect. An apply by a version from before
+# this check wrote no applied.id: that counts as other code too.
+applied_old() { [ $MODULE = 1 ] && [ -e /dev/s23tweaks_applied ] && [ "$(cat $V/applied.id 2>/dev/null)" != "$(code_id)" ]; }
 phone_facts() {
   model=$(getprop ro.product.model); build=$(getprop ro.build.PDA); csc=$(getprop ro.csc.sales_code)
   PDA=$build; : "${KREL:=$(uname -r)}"
@@ -4876,7 +4869,7 @@ apply)
   pkgs_take   # one package list for phone_facts, why_not and payload_fetch (see pkgs_take); dropped before the first step
   phone_facts; real_ident; keep=""
   log "module $(mod_ver) on $rmodel $build ($rcsc), Android $(getprop ro.build.version.release), kernel $KREL"
-  uv=$(update_ver); [ -n "$uv" ] && log "update: $uv is installed but runs only after a full restart (not a soft reboot); this apply is $(mod_ver)'s"
+  uv=$(update_ver); [ -n "$uv" ] && log "update: $uv is installed but runs only after a full restart (not a soft reboot); this apply runs the old code"
   # every pick's why_not in one subshell ("@<tweak>" then its reason, if any): a subshell each was ~1 s of forks
   # (the camera and flag files' checks once for all of them, not once per tweak: cf_ok and ff_ok go by CF_OK/FF_OK)
   if cf_ok; then CF_OK=1; else CF_OK=0; fi; if ff_ok; then FF_OK=1; else FF_OK=0; fi
@@ -5089,7 +5082,7 @@ $CF_PROFPS"
   [ -n "$off" ] && log "not on:$off (the reason is in the lines above)"
   qk_save
   touch /dev/s23tweaks_applied   # lets the boot apply know this boot already has them
-  mod_ver > $V/applied.ver       # which version made them (applied_old)
+  mod_ver > $V/applied.ver; code_id > $V/applied.id   # which version and code made them (applied_old)
   log "DONE"
   APPLY_END=done   # for apply_exit's notification
   ;;
@@ -5288,8 +5281,8 @@ status)
   echo "saved choices: $(migrate_choices "$(cat $V/choices 2>/dev/null)"); $(sh $D/tweaks.sh autostart)"
   dd=$(dead_daemons | tr -d '"' | sed 's/,/, /g'); [ -n "$dd" ] && echo "daemons:  not running: $dd (apply again to start them)"
   uv=$(update_ver)
-  if [ -n "$uv" ]; then echo "update:   $uv is installed but runs only after a full restart (not a soft reboot); until then the code is $(mod_ver)'s"
-  elif applied_old; then echo "applied:  by $(cat $V/applied.ver 2>/dev/null || echo 'an older version'), not by the installed $(mod_ver) (apply again)"; fi
+  if [ -n "$uv" ]; then echo "update:   $uv is installed but runs only after a full restart (not a soft reboot); until then the old code runs"
+  elif applied_old; then echo "applied:  by $(cat $V/applied.ver 2>/dev/null || echo 'an older version'), not by the code installed now ($(mod_ver)) (apply again)"; fi
   echo "airdrop:  modules [$(grep -oE '^(wonder|bwfix) ' /proc/modules | tr -d '\n')]," \
        "Mosey $(bound /system_ext/bin && echo on || echo off), daemon $(running loop && echo running || echo stopped)," \
        "Mosey service $(service check com.google.android.moseyservice.IMoseyService/default | grep -q ': found' && echo registered || echo "not registered")"
