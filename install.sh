@@ -175,6 +175,7 @@ lmkfix|E|-|1|Fewer app reloads: Android's memory killer stops closing background
 netspeed|C|-|1|Network speed in the status bar: shows how fast data is moving (Samsung's own speed meter, which SystemUI has but Settings hides on most S23 firmware). Stays after a reboot until you unpick it
 nosecure|E|-|1|Screenshots everywhere: apps can no longer block screenshots, screen recording or Circle to Search (Android's own developer switch; lasts until a reboot, set again at boot; streaming apps' DRM video can still be black; protected screens also show in Recents; pick it by number)
 wifilog|E|-|1|Stop the Wi-Fi debug logger: stops Qualcomm's cnss_diag, which writes the Wi-Fi firmware's debug logs to /data/vendor/log/wifi all day (about 13 GB a day measured on an S918W) for bug reports only; Wi-Fi doesn't use it. Deletes the logs it left (about 220 MB). Lasts until a reboot, stopped again at boot; unpicking starts it again (pick it by number)
+uiprotect|E|-|1|Smoother UI when memory is full: keeps the status bar, home screen, keyboard, live wallpaper and system_server out of swap (cgroup memory.low on their memory groups), so the shade and app switching stop stuttering on swap-ins; background apps can still be swapped out or closed. The first apply restarts Android once; with the boot apply on, it's set up before Android starts. Lasts until a reboot (pick it by number)
 # <<< TWEAKS
 EOF
 avail=(); why=()
