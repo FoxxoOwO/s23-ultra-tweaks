@@ -1,8 +1,17 @@
 # Changelog
 
+## v1.8.30
+
+- **`wifilog` is now tested at boot too** (notes only, no code change). v1.8.29's notes said the boot apply after a full reboot wasn't tested yet. On an S918W (S918WVLU8GZIF) with "Turn features back on after a restart" on, the boot apply stopped `vendor.cnss_diag` (`init.svc.vendor.cnss_diag` = `stopped`) and deleted the 42 MB of logs it had written since the boot; `cnss-daemon` and `vendor.cnss_dumpcollector` kept running, `/data/vendor/log/wifi` stayed empty, and AirDrop and Wi-Fi 7 worked.
+- **aptX HD (`aptxhd`, pick it by number).** Patches the phone's own `libbluetooth_jni.so` using exact model, firmware and library hashes, and adds `aptx_hd` to the A2DP offload capability property. Codec registration was verified on the SM-S918B (`S918BXXSAGZK4`). On the SM-S918U1 (`S918U1UEU8GZIF`), the BTI-031 played at 48 kHz / 24-bit stereo with hardware offload after a full reboot with auto-apply enabled.
+
+## v1.8.29
+
+- **New: Stop the Wi-Fi debug logger** (`wifilog`, pick it by number). Samsung starts Qualcomm's `cnss_diag` (`vendor.cnss_diag`) at every boot, and it writes the Wi-Fi firmware's and driver's debug logs to `/data/vendor/log/wifi/` nonstop: on an S918W about 70 GB in 5.4 days (about 13 GB a day) and 90 minutes of CPU, for logs only a bug report reads. The tweak stops the service at each apply (`ctl.stop`, then checks `init.svc.vendor.cnss_diag` is `stopped`), checks again after the apply's framework restart, and deletes the `cnss_fw_logs_*`/`host_driver_logs_*` files it left (about 220 MB). Wi-Fi doesn't use it; `cnss-daemon` and the crash-dump collector aren't touched. Lasts until a reboot (the boot apply stops it again); un-picking starts it again. No framework restart. Tested on an S918W (S918WVLU8GZIF), including the boot apply after a full reboot (see v1.8.30): an apply stopped the logger and deleted 109 MB of logs, it stayed stopped through an apply with a framework restart, Wi-Fi speed, AirDrop and Wi-Fi 7 were unaffected, `/data/vendor/log/wifi` stayed empty, and un-picking started it again.
+
 ## v1.8.28
 
-- **aptX HD (`aptxhd`, pick it by number).** Patches the phone's own `libbluetooth_jni.so` using exact model, firmware and library hashes, and adds `aptx_hd` to the A2DP offload capability property. Codec registration was verified on the SM-S918B (`S918BXXSAGZK4`). The experimental SM-S918U1 (`S918U1UEU8GZIF`) profile uses the ELF and runtime properties tested for software encoding and hardware offload in #141; this fork's pre-restart mount strategy still needs validation on that model.
+- **Charging speed in watts and the Wi-Fi 7 icon on S918BXXSAGZK4** (SM-S918B, the AGZK4 update; #157). A `chargewatts` payload built by CI from the firmware's stock `SystemUI.apk` (md5 `91aa54cb`) and built-in `AODService_v80.apk` (md5 `76bc5be9`), the same files as on the reporter's phone, plus the Galaxy Store AOD 8.9.67.3 tail every model gets. The reporter's test build showed the watts while charging. Not tested on our phone; the Wi-Fi 7 icon is unconfirmed.
 
 ## v1.8.27
 

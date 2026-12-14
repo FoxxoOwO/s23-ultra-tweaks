@@ -35,7 +35,7 @@
 #         camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein
 #         callscreen tenbit hideksu weather wideflash
 #         prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage
-#         anamorphic profps uhd60lenses dual5g nronly natroam rambler wearretry chargewatts wifi7icon nowbriefnews camlab usbncm applehotspot lmkfix netspeed nosecure  (see docs/GUIDE.md; the categories they're grouped in are in install.sh and the WebUI)
+#         anamorphic profps uhd60lenses dual5g nronly natroam rambler wearretry chargewatts wifi7icon nowbriefnews camlab usbncm applehotspot lmkfix netspeed nosecure wifilog aptxhd  (see docs/GUIDE.md; the categories they're grouped in are in install.sh and the WebUI)
 #
 # Nothing here writes to a partition. Every change is a module load, an overlay, a bind mount or a
 # runtime setting, so a reboot always returns the phone to stock. The files themselves stay on storage
@@ -71,7 +71,7 @@ lock_alive() { lp=$(cat $APPLY_LOCK/pid 2>/dev/null); [ -n "$lp" ] && kill -0 "$
 # before the rest of the script is read.
 [ "$1" = applying ] && { if lock_alive; then echo 1; else echo 0; fi; exit 0; }
 STAYS_TILL_REBOOT="airdrop wifi7 battery india callrec vulkan audioeraser hdr2023 colortone highlights tenbit galaxyai settingssearch hideksu profps"
-TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts wifi7icon nowbriefnews camlab usbncm applehotspot lmkfix netspeed nosecure aptxhd"
+TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts wifi7icon nowbriefnews camlab usbncm applehotspot lmkfix netspeed nosecure wifilog aptxhd"
 GMS_MIN=261125000                            # Play services 26.11, the first with Mosey support
 QS_PKG=com.samsung.android.app.sharelive      # Quick Share: AirDrop is its "Share with Apple devices"
 # Firmware the AirDrop/Wi-Fi 7 kernel modules are checked against (one line each, read by customize.sh).
@@ -148,7 +148,8 @@ callscreen callscreen-S918WVLU8GZIF.tar.partaa 6a8d141557050e738b3a805d741463aae
 callscreen callscreen-S918WVLU8GZIF.tar.partab 3335ea84794746040513e4297175736d792a19f378187d7b970c4058bc421025
 chargewatts:adcea3e330bb75ab20c8a3602d5a3a65 chargewatts-S918WVLU8GZIF-5.tar.gz e359297b48c69f921f4b54a52f0c018787fd67167402d1272c730a5d954ffc34
 chargewatts:fbd2cd7e81ccce52bf1f4720f973ddb7 chargewatts-S918BXXUAGZIF-4.tar.gz cef9e649277c32fc7b300fb701b2b115404cc756d30f0612aa5a4f40d85c70a2
-chargewatts:9d3a90880399e5cba90b0d7bb29982ef chargewatts-S918NKSS8GZK3.tar.gz a79fa46cd46a57bc6de0d89387b973e124e5b38c50fc05a322591ddbc15c226b"
+chargewatts:9d3a90880399e5cba90b0d7bb29982ef chargewatts-S918NKSS8GZK3.tar.gz a79fa46cd46a57bc6de0d89387b973e124e5b38c50fc05a322591ddbc15c226b
+chargewatts:91aa54cbf49180ff57763abd70ea01ce chargewatts-S918BXXSAGZK4.tar.gz 61615ac813d561b178b13aec4d27feb68da287fb8f0cdea1548bb86d8afce780"
 SETTINGS=/system/priv-app/SecSettings/SecSettings.apk
 # colortone: firmware, md5 of its SecSettings.apk, md5 with files/SecSettings-ead-<firmware>.patch applied
 # (tools/eadpatch.py makes the patch and prints both for another firmware's APK)
@@ -958,7 +959,7 @@ apps_job() {
   elif wx_stub; then pm uninstall $WX_PKG >/dev/null 2>&1 && log "weather: not picked; AI Core stub uninstalled"; fi
   has airdrop || wr_step   # with airdrop it's gms_job's: one writer of Play services' database at a time
 }
-# net_job: the mobile network and tethering settings, and lmkfix's and netspeed's settings. nronly's and natroam's carrier files are read by the framework
+# net_job: the mobile network and tethering settings, lmkfix's and netspeed's settings, and wifilog's service. nronly's and natroam's carrier files are read by the framework
 # and the Phone app when they start: their steps owe the restart (RST_OWED), as in turn.
 net_job() {
   if has nronly; then nronly_apply && rst_was=1   # after india/callrec (before the jobs), which rebind the carrier files
@@ -977,6 +978,9 @@ net_job() {
   elif lmk_off; then log "lmkfix: not picked; lmkd's zram compression ratio is back as it was"; fi
   if has netspeed; then netspeed_apply
   elif ns_off; then log "netspeed: not picked; the status bar's network speed is off again"; fi
+  # a vendor service init runs; Wi-Fi doesn't use it: no restart
+  if has wifilog; then wifilog_apply
+  elif wl_off; then log "wifilog: not picked; Qualcomm's Wi-Fi debug logger runs again"; fi
 }
 # cw_job: chargewatts' and wifi7icon's patched SystemUI (and AOD). Started after payload_apply, whose layers can go on
 # /system folders these binds are in. Whether SystemUI has to restart comes back in $R/cw.restart.
@@ -3834,6 +3838,49 @@ ns_off() {   # put the setting back as it was; 0 if it changed
   return 0
 }
 
+# ---------- wifilog: stop Qualcomm's Wi-Fi debug logger ----------
+# Samsung's /vendor/etc/init/hw/init.target.rc starts "service vendor.cnss_diag /system/vendor/bin/cnss_diag -q -f -t
+# HELIUM" (class main, oneshot) at every boot, on user/release-keys builds too. It writes the Wi-Fi firmware's and
+# host driver's DEBUG logs (a line for every packet) to /data/vendor/log/wifi/ (cnss_fw_logs_*.txt,
+# host_driver_logs_*.txt, 30 MB files, about 220 MB kept): on an S918W about 13 GB written a day (70 GB in 5.4 days,
+# a new file every 1-2 minutes with traffic) and 90 minutes of CPU, for logs only a bug report reads. Wi-Fi doesn't
+# need it: cnss-daemon is the real Wi-Fi helper and vendor.cnss_dumpcollector keeps the firmware crash dumps, and
+# neither is touched. This asks init to stop the service (ctl.stop) and deletes the logs it left (not the ramdump
+# link). It lasts until a reboot; the boot apply stops it again. init starts it again only at boot and on
+# vold.decrypt=trigger_restart_framework, which the apply's zygote restart doesn't set; the apply checks after it
+# all the same (wl_again). $WL_MARK (in /dev, so a reboot clears it) says an apply of this boot stopped it, and only
+# then does un-picking start it again.
+WL_SVC=vendor.cnss_diag; WL_DIR=/data/vendor/log/wifi; WL_MARK=/dev/s23tweaks_wifilog
+wl_state() { getprop init.svc.$WL_SVC; }
+wl_on() { [ "$(wl_state)" = stopped ]; }
+wl_known() { [ -n "$(wl_state)" ] || grep -qs "^service $WL_SVC " /vendor/etc/init/hw/*.rc /vendor/etc/init/*.rc; }
+wl_stop() {   # 0 once init says it's stopped (up to 5 s)
+  setprop ctl.stop $WL_SVC
+  n=25; until wl_on; do n=$((n-1)); [ $n = 0 ] && return 1; sleep 0.2; done
+}
+wifilog_apply() {
+  if wl_on; then log "wifilog: on (Qualcomm's Wi-Fi debug logger is stopped)"
+  else
+    : > $WL_MARK   # before the stop, so un-picking starts it again even if this one is cut short
+    wl_stop || { log "wifilog: asked init to stop $WL_SVC, but it's still $(wl_state | grep . || echo "?")"; return 1; }
+    log "wifilog: on; Qualcomm's Wi-Fi debug logger ($WL_SVC) is stopped until a reboot (stopped again at boot)"
+  fi
+  wl_f=$(ls $WL_DIR/cnss_fw_logs_*.txt $WL_DIR/host_driver_logs_*.txt 2>/dev/null); [ -n "$wl_f" ] || return 0
+  wl_mb=$(du -k $wl_f 2>/dev/null | awk '{s += $1} END {print int(s / 1024)}')
+  rm -f $wl_f; log "wifilog: deleted the logs it had written in $WL_DIR (${wl_mb:-?} MB)"
+  return 0
+}
+wl_off() {   # start it again if an apply of this boot stopped it; 0 if it did
+  [ -e $WL_MARK ] || return 1
+  rm -f $WL_MARK; wl_on && setprop ctl.start $WL_SVC
+  return 0
+}
+wl_again() {   # after the framework restart: stopped still?
+  wl_on && return 0
+  if wl_stop; then log "wifilog: the Wi-Fi debug logger came back after the framework restart; stopped again"
+  else log "wifilog: the Wi-Fi debug logger came back after the framework restart and didn't stop ($(wl_state))"; return 1; fi
+}
+
 # Samsung's Mobile Hotspot offers 6 GHz only when SemWifiApServiceImpl.supportWifiAp6GBasedOnCountry() says
 # so, and that wants the CSC country (ro.csc.countryiso_code) on a hard-coded list (isRegionFor6GCountry).
 # Most S23 CSCs aren't on it, though the hardware and the stock hostapd run a 6 GHz hotspot fine.
@@ -4091,7 +4138,9 @@ aod ea75116a19018c6cb95a0701f506522c 5516690875ece0aa5c48c6f70d72f403 40398848 8
 systemui fbd2cd7e81ccce52bf1f4720f973ddb7 e11054e2fc01140485fd3eaeeb09a775 95891456 S918BXXUAGZIF
 aod cb572b0e9e3fcdfd7416af8a116ff4cb bba34e790b4ced94f36f13871d36baca 52326400 8.9.65.90
 systemui 9d3a90880399e5cba90b0d7bb29982ef ce8b3fe0d263283323b52578393efbb4 68894720 S918NKSS8GZK3
-aod c1388ca616344d91949e65884b1fe013 8f619c1e95cc8188befff004ea68084d 52326400 S918NKSS8GZK3"
+aod c1388ca616344d91949e65884b1fe013 8f619c1e95cc8188befff004ea68084d 52326400 S918NKSS8GZK3
+systemui 91aa54cbf49180ff57763abd70ea01ce 8bc81d9b913434066398ca7993ef5444 95891456 S918BXXSAGZK4
+aod 76bc5be9bd6d9d5aaf45dc69d0712067 e00a61ec09bb5ba13762f8e8bf43c14a 52326400 S918BXXSAGZK4"
 AOD_SYS=/system/priv-app/AODService_v80/AODService_v80.apk
 aod_apk() { pm path $AOD_PKG 2>/dev/null | sed -n 's/^package://p' | head -n 1; }
 cw_rowof() { m=$(md5 "$2"); echo "$CW_ROWS" | awk -v k=$1 -v m="$m" '$1 == k && ($2 == m || $3 == m)'; }   # cw_rowof <kind> <apk>
@@ -4692,6 +4741,7 @@ why_not() {
       nsec_known || echo "this firmware's window manager has no disable_secure_windows switch" ;;
     lmkfix) grep -qs ro.lmk.swap_compression_ratio /system/bin/lmkd || echo "this phone's lmkd has no swap_compression_ratio setting"
             [ -x /data/adb/ksu/bin/resetprop ] || echo "needs KernelSU's resetprop" ;;
+    wifilog) wl_known || echo "this firmware has no $WL_SVC service (Qualcomm's Wi-Fi debug logger)" ;;
     callscreen)
       [ "${lcv:-0}" -ge 400000000 ] 2>/dev/null || cs_room ||
         echo "needs about 7 GB free on the phone for its 3.1 GB download" ;;
@@ -4801,6 +4851,7 @@ is_on() {
     lmkfix) lmk_on ;;
     nosecure) nsec_on ;;
     netspeed) ns_on ;;
+    wifilog) wl_on ;;
     *) return 1 ;;
   esac
 }
@@ -5068,6 +5119,7 @@ $CF_PROFPS"
   has hotspot6g && hotspot6g_post   # only after the override (hotspot6g_pre): it loads with the restart
   if has nosecure; then nosecure_apply   # after the framework restart, which clears it
   elif nsec_on; then nsec_set 0 && log "nosecure: not picked; apps can block screenshots again"; fi
+  has wifilog && wl_again   # net_job stopped it before the restart; silent unless it came back
   # A patched SystemUI that keeps crashing must not stay bound, or be bound again at every boot: it counts as
   # live once SystemUI has kept one pid for 10 s.
   cw_settle
@@ -5325,6 +5377,7 @@ status)
   echo "nosecure: $(nsec_on && echo "on (apps can't block screenshots)" || echo off)"
   echo "lmkfix:   $(lmk_on && echo on || echo off) (lmkd swap_compression_ratio $(lmk_eff), swap low line $(getprop sys.lmk.slmk_16up_swap_used_threshold_kb | grep . || echo "?") kB used)"
   echo "netspeed: $(ns_on && echo on || echo off) ($NS_KEY $(settings get system $NS_KEY 2>/dev/null))"
+  echo "wifilog:  $(wl_on && echo on || echo off) ($WL_SVC $(wl_state | grep . || echo "not defined"), $WL_DIR $(du -sk $WL_DIR 2>/dev/null | awk '{print int($1 / 1024) " MB"}' | grep . || echo "?"))"
   echo "dual5g:   $([ -f $D5G/applied ] && echo "on (modem msim_plmns:$(cat $D5G/applied))" || echo off)$([ -f $D5G/stock/global_defines.xml ] && echo "; original backed up in $D5G/stock")"
   ;;
 cleanup)
@@ -5375,6 +5428,7 @@ cleanup)
   un_off && say "usbncm: USB tethering uses RNDIS again"
   lmk_off && say "lmkfix: lmkd's zram compression ratio is back as it was"
   ns_off && say "netspeed: the status bar's network speed is off again"
+  wl_off && say "wifilog: Qualcomm's Wi-Fi debug logger runs again"
   natroam_off && say "natroam: carrier config overrides removed (national roaming shows again after the next reboot)"
   scan_left && say "Wi-Fi scanning setting restored"   # left off by a driver swap the phone went down in
   # The helpers that work from the folder deleted below: mosey_server's loop (it failed to start it once a second,

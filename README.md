@@ -7,6 +7,9 @@ AirDrop with iPhones and Macs, Wi-Fi 7, a 6 GHz hotspot, pro camera controls, Ga
 **[⬇️ Download the latest version](https://github.com/dtechterminal/s23-ultra-tweaks/releases/latest)** · [📖 Everything it does, in detail](docs/GUIDE.md)
 
 **What's new:**
+- **v1.8.29**: New tweak `wifilog`: stop Qualcomm's Wi-Fi debug logger, which writes gigabytes of logs a day to storage. [All changes](CHANGELOG.md)
+- **v1.8.28**: Charging speed in watts and the Wi-Fi 7 status-bar icon on the SM-S918B's AGZK4 update (S918BXXSAGZK4). [All changes](CHANGELOG.md)
+- **v1.8.27**: Hide root on the Docomo SC-52D (SC52DOMS1FZK7); `wifi7` is no longer offered on the SM-S9180's GZK4 update, where it broke the connection. [All changes](CHANGELOG.md)
 - **v1.8.26**: AirDrop and Wi-Fi 7 on the SM-S9180's GZK4 update. [All changes](CHANGELOG.md)
 - **v1.8.25**: The Docomo SC-52D is supported without a model spoof, with AirDrop and Wi-Fi 7; the S918N's GZK3 update gets AirDrop, Wi-Fi 7, hide root and charging watts. [All changes](CHANGELOG.md)
 - **v1.8.24**: AirDrop and Wi-Fi 7 now work on the S918B's AGZK4 update. [All changes](CHANGELOG.md)
@@ -49,6 +52,7 @@ Send photos and files to and from iPhones, iPads and Macs, straight from Quick S
 - **Charging watts** on the lock screen, plus what's slowing the charge (*phone warm*, *25 W charger*…)
 - **Fewer app reloads**: apps you switch back to stay open instead of starting over
 - **Screenshots everywhere**: screenshots, screen recording and Circle to Search in apps that block them
+- **Stop the Wi-Fi debug logger**: no more gigabytes a day of Wi-Fi debug logs written to storage
 - **Watch battery fix**, and **louder VoIP calls**
 
 ### 📱 SIMs and carriers
