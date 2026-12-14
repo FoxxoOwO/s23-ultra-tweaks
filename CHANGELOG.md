@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.29
+
+- **New: Stop the Wi-Fi debug logger** (`wifilog`, pick it by number). Samsung starts Qualcomm's `cnss_diag` (`vendor.cnss_diag`) at every boot, and it writes the Wi-Fi firmware's and driver's debug logs to `/data/vendor/log/wifi/` nonstop: on an S918W about 70 GB in 5.4 days (about 13 GB a day) and 90 minutes of CPU, for logs only a bug report reads. The tweak stops the service at each apply (`ctl.stop`, then checks `init.svc.vendor.cnss_diag` is `stopped`), checks again after the apply's framework restart, and deletes the `cnss_fw_logs_*`/`host_driver_logs_*` files it left (about 220 MB). Wi-Fi doesn't use it; `cnss-daemon` and the crash-dump collector aren't touched. Lasts until a reboot (the boot apply stops it again); un-picking starts it again. No framework restart. Not tested on a phone yet.
+
 ## v1.8.28
 
 - **Charging speed in watts and the Wi-Fi 7 icon on S918BXXSAGZK4** (SM-S918B, the AGZK4 update; #157). A `chargewatts` payload built by CI from the firmware's stock `SystemUI.apk` (md5 `91aa54cb`) and built-in `AODService_v80.apk` (md5 `76bc5be9`), the same files as on the reporter's phone, plus the Galaxy Store AOD 8.9.67.3 tail every model gets. The reporter's test build showed the watts while charging. Not tested on our phone; the Wi-Fi 7 icon is unconfirmed.
