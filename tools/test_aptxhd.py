@@ -120,6 +120,50 @@ class AptxHdTests(unittest.TestCase):
         """)
         self.assertEqual(result, "aptxhd: apply needs init's mount namespace\n")
 
+    def test_cleanup_continues_and_saves_unrestored_legacy_caps(self):
+        script = (ROOT / "device/tweaks.sh").read_text()
+        start = script.index("  ax_runtime_off ||", script.index("  if dual5g_restore; then"))
+        cleanup = script[start:script.index("  nh_off &&", start)]
+        delete = script.split("  rm -f /data/adb/service.d/s23tweaks.sh\n", 1)[1].split('  say "done;', 1)[0]
+        for failure in ("runtime", "persistent", "both", "collision"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                state = Path(tmp) / "state"
+                state.mkdir()
+                backup = state / "undo"
+                backup.write_text("original\n")
+                saved = Path(tmp) / "state.aptxhd_cap"
+                if failure == "collision":
+                    saved.write_text("older\n")
+                output = self.shell("""
+                    V=$1 AX_UNDO=$1/undo failure=$2
+                    cap=original-aptx_hd
+                    say() { echo "$*"; }
+                    getprop() { echo "$cap"; }
+                    setprop() { [ "$failure" = runtime ] && cap=$2; }
+                    ax_runtime_off() { [ "$failure" = persistent ]; }
+                """ + cleanup + '\necho continued\n' + delete + '\n:', state, failure)
+                self.assertIn("continued", output)
+                self.assertEqual(state.exists(), failure == "collision")
+                if failure == "collision":
+                    self.assertEqual(backup.read_text(), "original\n")
+                    self.assertEqual(saved.read_text(), "older\n")
+                elif failure == "runtime":
+                    self.assertFalse(saved.exists())
+                else:
+                    self.assertEqual(saved.read_text(), "original\n")
+
+    def test_legacy_restore_does_not_overwrite_an_external_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = Path(tmp) / "undo"
+            backup.write_text("original\n")
+            self.shell("""
+                AX_UNDO=$1
+                getprop() { echo external; }
+                setprop() { exit 2; }
+                ! ax_cap_off
+            """, backup)
+            self.assertTrue(backup.exists())
+
     def apply_b(self, failure="none"):
         with tempfile.TemporaryDirectory() as tmp:
             output = self.shell("""

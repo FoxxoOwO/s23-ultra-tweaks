@@ -2335,10 +2335,13 @@ ax_cap_on() {   # 0 if it set the property (saving what was there first)
   setprop "$AX_PROP" "${ax_cap:+$ax_cap-}aptx_hd" && return 0
   return 2
 }
-ax_cap_off() {   # put the offload caps back as they were; 0 if it changed
-  [ -f "$AX_UNDO" ] || return 1
-  ax_cap=$(cat "$AX_UNDO") && setprop "$AX_PROP" "$ax_cap" &&
-    [ "$(getprop "$AX_PROP")" = "$ax_cap" ] && rm -f "$AX_UNDO"
+ax_cap_off() {   # Restore only the value appended by the persistent S918B implementation.
+  ax_cap=$(cat "$AX_UNDO") && ax_current=$(getprop "$AX_PROP") || return 1
+  if [ "$ax_current" != "$ax_cap" ]; then
+    [ "$ax_current" = "${ax_cap:+$ax_cap-}aptx_hd" ] &&
+      setprop "$AX_PROP" "$ax_cap" && [ "$(getprop "$AX_PROP")" = "$ax_cap" ] || return 1
+  fi
+  rm -f "$AX_UNDO"
 }
 
 # The U1 profile uses volatile overrides, including an otherwise absent priority.
@@ -5581,10 +5584,14 @@ cleanup)
     if dual5g_restore; then say "dual5g: original modem file restored"
     else say "dual5g: COULD NOT restore the modem file; the original stays in $D5G_SD"; cp -r $D5G $D5G_SD/state 2>/dev/null; fi
   fi
-  ax_runtime_off || { say "aptxhd: could not restore runtime properties; reboot to clear them"; exit 1; }
+  ax_runtime_off || say "aptxhd: could not restore runtime properties; a reboot clears them"
   if [ -f "$AX_UNDO" ]; then
-    ax_cap_off || { say "aptxhd: could not restore A2DP offload caps; backup kept"; exit 1; }
-    say "aptxhd: A2DP offload caps back as they were"
+    if ax_cap_off; then say "aptxhd: A2DP offload caps back as they were"
+    elif [ ! -e "$V.aptxhd_cap" ] && mv "$AX_UNDO" "$V.aptxhd_cap"; then
+      say "aptxhd: could not restore A2DP offload caps; backup kept in $V.aptxhd_cap"
+    else
+      say "aptxhd: could not restore A2DP offload caps; backup kept in $AX_UNDO"
+    fi
   fi
   nh_off && say "highlights: notification intelligence settings back to stock"
   rambler_off && say "rambler: Gboard's flag overrides restored"
@@ -5604,7 +5611,8 @@ cleanup)
   ah_off && say "applehotspot: helper stopped; the hotspot drops Apple's Personal Hotspot element at its next start"
   rm -f /dev/s23tweaks_efstool
   rm -f /data/adb/service.d/s23tweaks.sh
-  cd /; rm -rf $V
+  cd /
+  [ -f "$AX_UNDO" ] || rm -rf "$V"
   say "done; the next reboot removes what's still mounted"
   case "$0" in /dev/*) rm -f "$0" ;; esac
   exit 0
