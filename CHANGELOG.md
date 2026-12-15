@@ -1,9 +1,13 @@
 # Changelog
 
+## v1.8.31
+
+- **aptX HD (`aptxhd`, pick it by number).** Patches the phone's own `libbluetooth_jni.so` using exact model, firmware and library hashes, and adds `aptx_hd` to the A2DP offload capability property. Codec registration was verified on the SM-S918B (`S918BXXSAGZK4`). On the SM-S918U1 (`S918U1UEU8GZIF`), the BTI-031 played at 48 kHz / 24-bit stereo with hardware offload after a full reboot with auto-apply enabled.
+
 ## v1.8.30
 
+- **New: Smoother UI when memory is full** (`uiprotect`, pick it by number). With `lmkfix` the phone keeps more apps cached and swaps more, and the kernel swapped the always-visible UI out as readily as those apps; the stutter in the shade and when switching apps came from swap-ins. The tweak turns on cgroup v2's memory controller (Android leaves it off) and sets `memory.low` on SystemUI's, the home app's, the keyboard's and the live wallpaper's memory groups and on system_server's (`system/uid_1000`), so reclaim takes from everything else first; background apps can still be swapped out or closed. A small helper (`uiwatch`) puts the values back when Android makes an app's group again. With the boot apply on, the new `post-fs-data.sh` turns the controller on before Android starts, so system_server is charged correctly from its first page; otherwise the first apply restarts Android once. Only cgroup files change (kernel memory): nothing on a partition, no property, no mount, and a boot that doesn't complete after the early step turns it off until the next apply from the module page. Measured live on an SM-S918B: the UI apps' major faults in an app-switching run went from thousands to hundreds, SystemUI's janky frames from 8.7% to 6.8%, and lmkd still made no kills. The boot-time path isn't tested on a phone yet.
 - **`wifilog` is now tested at boot too** (notes only, no code change). v1.8.29's notes said the boot apply after a full reboot wasn't tested yet. On an S918W (S918WVLU8GZIF) with "Turn features back on after a restart" on, the boot apply stopped `vendor.cnss_diag` (`init.svc.vendor.cnss_diag` = `stopped`) and deleted the 42 MB of logs it had written since the boot; `cnss-daemon` and `vendor.cnss_dumpcollector` kept running, `/data/vendor/log/wifi` stayed empty, and AirDrop and Wi-Fi 7 worked.
-- **aptX HD (`aptxhd`, pick it by number).** Patches the phone's own `libbluetooth_jni.so` using exact model, firmware and library hashes, and adds `aptx_hd` to the A2DP offload capability property. Codec registration was verified on the SM-S918B (`S918BXXSAGZK4`). On the SM-S918U1 (`S918U1UEU8GZIF`), the BTI-031 played at 48 kHz / 24-bit stereo with hardware offload after a full reboot with auto-apply enabled.
 
 ## v1.8.29
 
