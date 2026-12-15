@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.32
+
+- **`india` no longer resets the default browser to Samsung Internet at every boot.** Samsung's CSC app sets the default browser at each boot from the carrier config's `CscFeature_Web_ConfigDefaultBrowser` (`chrome` sets Chrome, `none` leaves your choice alone, anything else or no key sets Samsung Internet). The INS file `india` binds has no such key, so on an S918W (stock XAC file: `chrome`) Samsung Internet became the default again after every restart. `india` now copies that line from the phone's own carrier config into the INS file it binds (the value isn't hardcoded; with no key in the phone's file nothing is added, as on stock), and the log says what was kept: `india: default browser setting kept from XAC's carrier config (CscFeature_Web_ConfigDefaultBrowser = chrome)`. Phones with `india` on get one framework restart at the first apply after the update. Not phone-tested yet.
+
 ## v1.8.31
 
 - **SM-S918U1 S918U1UES8GZK4 support** (#151). Adds firmware-specific `hideksu`, colour tone, Notification highlights and Camera 24 fps/10x patches. The existing AirDrop/Wi-Fi 7 modules pass `tools/kocompat.py` with 0 CRC mismatches and the firmware's `amss20.bin` matches the existing GZK4 payload source. Tested on an SM-S918U1 on S918U1UES8GZK4: a clean apply of `airdrop profps colortone highlights hideksu` ended `DONE` and the phone stayed up through the framework restart; Adaptive colour tone, the Notification highlights page, 24 fps, the 10x button at 25/48/50 fps, hide root and AirDrop receiving all worked, and Wi-Fi stayed on 5 GHz (5180 MHz) with AirDrop active.

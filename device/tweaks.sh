@@ -3122,9 +3122,33 @@ india_simprompt_on() {
 # apply after a boot (identity set after the boot apply had named them after the phone's own code) found
 # INS_keystrings.dat missing, put india's files on again and restarted the mobile network.
 ks_names() { echo ${rcsc:-$SC} $([ "${rcsc:-$SC}" = INS ] || echo INS); }
+# india_csc OUT: india's cscfeature.xml with the phone's own default browser carried over. Samsung's CSC app
+# (CscSBrowser.updateOmc, at every boot) reads CscFeature_Web_ConfigDefaultBrowser: "chrome" sets Chrome, "none"
+# leaves the user's choice, anything else or no key makes Samsung Internet the default browser. INS's file has no
+# such key, so with india on the user's browser was reset to Samsung Internet at every boot (stock S918W XAC
+# says chrome). The value comes from the phone's own file (keep_stock's copy, decoded as callrec_make does); with
+# no key there, nothing is added (stock then picks Samsung Internet too). IC_V = the value carried over, or empty.
+# Returns 1 when the phone's own file can't be read (a bind on it and no copy kept in this boot).
+IC_KEY=CscFeature_Web_ConfigDefaultBrowser
+india_csc() {
+  IC_V=""; keep_stock $CSCF cscfeature.xml || return 1
+  chmod 755 $OMCDEC 2>/dev/null; $OMCDEC $STOCK > $1.dec 2>/dev/null || cp $STOCK $1.dec   # a plain file is read as it is
+  IC_V=$(sed -n "s/.*<$IC_KEY>\([A-Za-z0-9._-]*\)<\/$IC_KEY>.*/\1/p" $1.dec | head -n 1); rm -f $1.dec
+  if [ -n "$IC_V" ]; then
+    awk -v l="    <$IC_KEY>$IC_V</$IC_KEY>" -v k="<$IC_KEY>" 'index($0, k) { next } /^[ \t]*<\/FeatureSet>/ { print l } { print }' $I/cscfeature.xml > $1
+    [ "$(grep -c "<$IC_KEY>$IC_V<" $1)" = 1 ] && return 0
+    log "india: couldn't add $IC_KEY to the INS carrier config; using it as it is"; IC_V=""
+  fi
+  cp $I/cscfeature.xml $1
+}
+india_csc_log() {
+  if [ -n "$IC_V" ]; then log "india: default browser setting kept from ${rcsc:-$SC}'s carrier config ($IC_KEY = $IC_V)"
+  else log "india: ${rcsc:-$SC}'s carrier config sets no default browser; Samsung picks Samsung Internet as on stock"; fi
+}
 india_same() {
   I=$D/files/ins
-  bound $CSCF && cmp -s $I/cscfeature.xml $CSCF || return 1
+  bound $CSCF && india_csc $R/csc_ins.chk && cmp -s $R/csc_ins.chk $CSCF || { rm -f $R/csc_ins.chk; return 1; }
+  rm -f $R/csc_ins.chk
   if [ -f $CCF ]; then
     if nr_ours; then   # nronly's edit, alone, made from india's file. An older version's edit on top of india's
       # bind (two mounts) is made again: the kernel had copied it onto india's file in $R too (see settings_off)
@@ -3146,11 +3170,14 @@ india_same() {
 }
 india_apply() {
   mkdir -p $R; I=$D/files/ins
-  if india_same; then log "india: INS carrier config already on (sales code stays ${rcsc:-$SC} on disk)"
+  if india_same; then log "india: INS carrier config already on (sales code stays ${rcsc:-$SC} on disk)"; india_csc_log
   else
     owe "india: carrier config"; : > $RIL_OWED
     csc_unbind
-    csc_bind $I/cscfeature.xml $CSCF csc_ins.xml
+    # made from the phone's own file, which shows again now (see india_csc)
+    india_csc $R/csc_ins.new || cp $I/cscfeature.xml $R/csc_ins.new
+    csc_bind $R/csc_ins.new $CSCF csc_ins.xml; rm -f $R/csc_ins.new
+    india_csc_log
     [ -f $CCF ] && csc_bind $I/customer_carrier_feature.json $CCF ccf_ins.json
     [ -f $CUST ] && csc_bind $I/customer.xml $CUST customer_ins.xml
     # prism: full copy of the phone's folder (its sales_code.dat etc. unchanged) plus INS keystrings/images
