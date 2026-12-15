@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.32
+
+- **Notification highlights stays on after a restart.** Before the phone is unlocked for the first time after a boot, Android lists only the services that can run while storage is locked, and Samsung's summarization service isn't one of them. So the boot apply didn't find it, logged `highlights: skipped: this phone has no on-device summarization service`, and left highlights off until the next apply from the module page. The check now waits for the unlock: before it, highlights stays on if the last apply turned it on, and the log says storage is locked. Seen on the maintainer's S918W; this change isn't phone-tested yet.
+
 ## v1.8.31
 
 - **SM-S918U1 S918U1UES8GZK4 support** (#151). Adds firmware-specific `hideksu`, colour tone, Notification highlights and Camera 24 fps/10x patches. The existing AirDrop/Wi-Fi 7 modules pass `tools/kocompat.py` with 0 CRC mismatches and the firmware's `amss20.bin` matches the existing GZK4 payload source. Tested on an SM-S918U1 on S918U1UES8GZK4: a clean apply of `airdrop profps colortone highlights hideksu` ended `DONE` and the phone stayed up through the framework restart; Adaptive colour tone, the Notification highlights page, 24 fps, the 10x button at 25/48/50 fps, hide root and AirDrop receiving all worked, and Wi-Fi stayed on 5 GHz (5180 MHz) with AirDrop active.
