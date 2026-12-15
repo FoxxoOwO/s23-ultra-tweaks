@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.32
+
+- **Rambler voice typing stays on after an apply** (#153). The apply stopped Gboard and then rewrote its `flag_override.xml` in place. Android restarts the keyboard straight away, so Gboard could read the file while it was half-written, or before the new copy landed, and later save its own copy back over it. Rambler then turned itself off within minutes, and the module page kept offering to turn it on. The new file is now written next to the old one, swapped in with a rename, and Gboard is stopped again after that so it starts with the new file. A leftover `flag_override.xml.bak` is removed too, because Android puts a `.bak` back over the file at its next load. On an S918W the apply wrote the file with the right owner and SELinux label and left no `.bak`; whether Gboard keeps it over time is still being checked.
+
 ## v1.8.31
 
 - **SM-S918U1 S918U1UES8GZK4 support** (#151). Adds firmware-specific `hideksu`, colour tone, Notification highlights and Camera 24 fps/10x patches. The existing AirDrop/Wi-Fi 7 modules pass `tools/kocompat.py` with 0 CRC mismatches and the firmware's `amss20.bin` matches the existing GZK4 payload source. Tested on an SM-S918U1 on S918U1UES8GZK4: a clean apply of `airdrop profps colortone highlights hideksu` ended `DONE` and the phone stayed up through the framework restart; Adaptive colour tone, the Notification highlights page, 24 fps, the 10x button at 25/48/50 fps, hide root and AirDrop receiving all worked, and Wi-Fi stayed on 5 GHz (5180 MHz) with AirDrop active.
