@@ -2252,7 +2252,9 @@ AX_UNDO=$V/undo/aptxhd_cap
 AX_PROP=persist.bluetooth.samsung.a2dp_offload.cap
 AX_PRI=bluetooth.a2dp.source.aptx_hd_priority.config
 AX_BASE_CAP=sbc-aptx-ssc-hifi
+AX_B_CAP=$AX_BASE_CAP-aptx_hd
 AX_U1_CAP=sbc-aptx-aptx_hd-ssc-hifi
+AX_MOUNTINFO=/proc/self/mountinfo
 AX_RP=/data/adb/ksu/bin/resetprop
 AX_BB=/data/adb/ksu/bin/busybox
 AX_RUNTIME=/dev/s23tweaks_aptxhd_runtime
@@ -2263,6 +2265,11 @@ ax_profile() {
   while read -r ax_model ax_build AX_ALGO AX_STOCK_HASH AX_PATCHED_HASH AX_PRIORITY; do
     [ "$ax_model:$ax_build" = "${rmodel:-}:$build" ] || continue
     AX_PATCH=libbluetooth_jni-aptxhd-$ax_build.patch
+    if [ "$AX_PRIORITY" = - ]; then
+      AX_CAP=$AX_B_CAP AX_OFFLOAD=$AX_RUNTIME/offload-b
+    else
+      AX_CAP=$AX_U1_CAP AX_OFFLOAD=$AX_RUNTIME/offload
+    fi
     return 0
   done <<AX_EOF
 $AX_PROFILES
@@ -2286,20 +2293,22 @@ ax_same_file() (
     [ "$ax_inode" = "$(stat -L -c '%d:%i' "$2" 2>/dev/null)" ]
 )
 ax_owned() { bound "$1" && ax_same_file "$1" "$AX_IMAGE"; }
+ax_readonly() {
+  # Check per-mount flags, not the backing filesystem's options after the separator.
+  awk -v dst="$1" '$5 == dst { n++; ro = ("," $6 ",") ~ /,ro,/ } END { exit !(n == 1 && ro) }' "$AX_MOUNTINFO"
+}
 
 aptxhd_why() (
   ax_profile || { echo "no aptX HD patch for this model and firmware"; exit; }
   [ -r "$D/files/$AX_PATCH" ] || { echo "missing aptX HD patch file"; exit; }
-  if [ "$AX_PRIORITY" != - ]; then
-    [ -x "$AX_RP" ] && [ -x "$AX_BB" ] ||
-      { echo "this aptX HD profile needs KernelSU resetprop and BusyBox"; exit; }
-    [ ! -e "$AX_RUNTIME/bind-failed" ] ||
-      { echo "Bluetooth did not inherit the aptX HD mount this boot"; exit; }
-    case "$(getprop "$AX_PROP")" in
-      "$AX_BASE_CAP"|"$AX_U1_CAP") ;;
-      *) echo "the Samsung A2DP offload codec list differs from the tested U1 list"; exit ;;
-    esac
-  fi
+  [ -x "$AX_RP" ] && [ -x "$AX_BB" ] ||
+    { echo "this aptX HD profile needs KernelSU resetprop and BusyBox"; exit; }
+  [ ! -e "$AX_RUNTIME/bind-failed" ] ||
+    { echo "Bluetooth did not inherit the aptX HD mount this boot"; exit; }
+  case "$(getprop "$AX_PROP")" in
+    "$AX_BASE_CAP"|"$AX_CAP") ;;
+    *) echo "unexpected Samsung A2DP offload codec list for this profile"; exit ;;
+  esac
   ax_dst=$(ax_target)
   [ -n "$ax_dst" ] || { echo "Bluetooth library path could not be resolved"; exit; }
   case "$(ax_file_hash "$AX_LIB" 2>/dev/null)" in
@@ -2327,14 +2336,6 @@ ax_patch_copy() {
   [ "$(ax_file_hash "$2")" = "$AX_PATCHED_HASH" ]
 }
 
-ax_cap_on() {   # 0 if it set the property (saving what was there first)
-  ax_cap=$(getprop "$AX_PROP")
-  case "-$ax_cap-" in *-aptx_hd-*) return 1 ;; esac
-  [ -f "$AX_UNDO" ] || { mkdir -p "$V/undo" && printf '%s\n' "$ax_cap" > "$AX_UNDO"; } || return 2
-  owe "aptxhd: codec properties" || return 2
-  setprop "$AX_PROP" "${ax_cap:+$ax_cap-}aptx_hd" && return 0
-  return 2
-}
 ax_cap_off() {   # Restore only the value appended by the persistent S918B implementation.
   ax_cap=$(cat "$AX_UNDO") && ax_current=$(getprop "$AX_PROP") || return 1
   if [ "$ax_current" != "$ax_cap" ]; then
@@ -2344,7 +2345,7 @@ ax_cap_off() {   # Restore only the value appended by the persistent S918B imple
   rm -f "$AX_UNDO"
 }
 
-# The U1 profile uses volatile overrides, including an otherwise absent priority.
+# Both profiles use volatile overrides. Only U1 overrides priority.
 ax_runtime_prop() {
   ax_props=$(getprop) || return 1
   printf '%s\n' "$ax_props" | awk -v key="[$1]: [" '
@@ -2377,7 +2378,9 @@ ax_runtime_restore() {
 ax_runtime_off() {
   ax_restore_ok=1
   ax_runtime_restore "$AX_PRI" 4001 "$AX_RUNTIME/priority" || ax_restore_ok=0
+  # Uninstall can run without real_ident. The backup path identifies the writer.
   ax_runtime_restore "$AX_PROP" "$AX_U1_CAP" "$AX_RUNTIME/offload" || ax_restore_ok=0
+  ax_runtime_restore "$AX_PROP" "$AX_B_CAP" "$AX_RUNTIME/offload-b" || ax_restore_ok=0
   [ "$ax_restore_ok" = 1 ]
 }
 
@@ -2393,7 +2396,7 @@ ax_bt_mapped() (
 )
 aptxhd_is_on() (
   ax_profile && [ "$(ax_file_hash "$AX_LIB" 2>/dev/null)" = "$AX_PATCHED_HASH" ] && ax_owned "$(ax_target)" || exit 1
-  case "-$(getprop "$AX_PROP")-" in *-aptx_hd-*) ;; *) exit 1 ;; esac
+  ax_readonly "$(ax_target)" && [ "$(getprop "$AX_PROP")" = "$AX_CAP" ] || exit 1
   [ "$AX_PRIORITY" = - ] && exit 0
   [ "$(getprop "$AX_PRI")" = "$AX_PRIORITY" ] && ax_pid=$(ax_bt_pid) &&
     ax_same_file "/proc/$ax_pid/root$AX_LIB" "$AX_IMAGE" && ax_bt_mapped "$ax_pid"
@@ -2428,40 +2431,32 @@ aptxhd_apply() {
       fi
     fi
     chmod 644 "$AX_IMAGE" || return 1
-    if [ "$AX_PRIORITY" = - ]; then
-      ax_label=$(ls -Z "$ax_dst") || ax_label=
-      ax_label=${ax_label%% *}
-      if [ -z "$ax_label" ] || [ "$ax_label" = '?' ] ||
-         ! chown 0:0 "$AX_IMAGE" || ! set_meta "$AX_IMAGE" 644 "$ax_label"; then
-        log "aptxhd: could not label the patched Bluetooth library; skipped"
-        return 1
-      fi
-      owe "aptxhd: Bluetooth library" || return 1
-      mount -o bind,ro "$AX_IMAGE" "$ax_dst" ||
-        { log "aptxhd: could not bind the patched Bluetooth library; skipped"; return 1; }
-    else
-      owe "aptxhd: Bluetooth library" || return 1
-      chown 1000:1000 "$AX_IMAGE" && chcon u:object_r:system_lib_file:s0 "$AX_IMAGE" &&
-        "$AX_BB" mount -i -o bind "$AX_IMAGE" "$ax_dst" || return 1
-      if ! "$AX_BB" mount -i -o remount,bind,ro "$AX_IMAGE" "$ax_dst"; then
-        ax_owned "$ax_dst" && umount -l "$ax_dst"
-        log "aptxhd: read-only remount failed; check the mount before retrying"
-        return 1
-      fi
+    ax_label=$(ls -Z "$ax_dst") || ax_label=
+    ax_label=${ax_label%% *}
+    if [ -z "$ax_label" ] || [ "$ax_label" = '?' ] ||
+       ! chown 0:0 "$AX_IMAGE" || ! set_meta "$AX_IMAGE" 644 "$ax_label"; then
+      log "aptxhd: could not label the patched Bluetooth library; skipped"
+      return 1
     fi
-    ax_owned "$ax_dst" || { log "aptxhd: could not verify the new bind"; return 1; }
+    owe "aptxhd: Bluetooth library" || return 1
+    "$AX_BB" mount -i -o bind "$AX_IMAGE" "$ax_dst" ||
+      { log "aptxhd: could not bind the patched Bluetooth library; skipped"; return 1; }
+    if ! ax_owned "$ax_dst" || ! "$AX_BB" mount -i -o remount,bind,ro "$AX_IMAGE" "$ax_dst" ||
+       ! ax_readonly "$ax_dst" || ! ax_owned "$ax_dst"; then
+      ax_owned "$ax_dst" && umount -l "$ax_dst"
+      log "aptxhd: could not verify the read-only bind; check the mount before retrying"
+      return 1
+    fi
     log "aptxhd: patched library staged; Bluetooth reloads it after the framework restart"
+  elif ! ax_readonly "$ax_dst"; then
+    log "aptxhd: existing bind is not verified read-only; unpick and apply before retrying"
+    return 1
   fi
-  # Set offload capabilities only once our patched library is bound.
-  if [ "$AX_PRIORITY" = - ]; then
-    ax_cap_on; ax_rc=$?
-  elif ax_runtime_set "$AX_PRI" "$AX_PRIORITY" "$AX_RUNTIME/priority" &&
-       ax_runtime_set "$AX_PROP" "$AX_U1_CAP" "$AX_RUNTIME/offload"; then
-    ax_rc=0
-  else
-    ax_rc=2
-  fi
-  if [ "$ax_rc" = 2 ]; then
+  log "aptxhd: verified read-only bind in init's mount namespace"
+  # Migrate the old S918B override before saving the per-boot baseline.
+  if { [ -f "$AX_UNDO" ] && ! ax_cap_off; } ||
+     { [ "$AX_PRIORITY" != - ] && ! ax_runtime_set "$AX_PRI" "$AX_PRIORITY" "$AX_RUNTIME/priority"; } ||
+     ! ax_runtime_set "$AX_PROP" "$AX_CAP" "$AX_OFFLOAD"; then
     aptxhd_off || log "aptxhd: rollback incomplete; reboot with aptX HD unpicked"
     log "aptxhd: failed to set the codec properties"
     return 1
@@ -2483,7 +2478,7 @@ aptxhd_off() {
     ax_removed=1
   fi
   [ "$ax_removed" = 1 ] || [ -f "$AX_UNDO" ] ||
-    [ -f "$AX_RUNTIME/priority" ] || [ -f "$AX_RUNTIME/offload" ] || return 0
+    [ -f "$AX_RUNTIME/priority" ] || [ -f "$AX_RUNTIME/offload" ] || [ -f "$AX_RUNTIME/offload-b" ] || return 0
   if [ "$ax_removed" = 0 ] && [ -n "$ax_dst" ] && bound "$ax_dst"; then
     log "aptxhd: a different mount covers the Bluetooth library; reboot to remove the previous bind (property backups kept)"
     return 1

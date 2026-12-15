@@ -164,13 +164,19 @@ class AptxHdTests(unittest.TestCase):
             """, backup)
             self.assertTrue(backup.exists())
 
-    def apply_b(self, failure="none"):
+    def apply_profile(self, failure="none", model="B"):
         with tempfile.TemporaryDirectory() as tmp:
             output = self.shell("""
                 V=$1 AX_UNDO=$1/undo/aptxhd_cap
-                AX_IMAGE=$1/copy.so
+                AX_IMAGE=$1/copy.so AX_RUNTIME=$1/runtime AX_MOUNTINFO=$1/mountinfo
+                AX_BB=busybox AX_RP=resetprop
                 failure=$2 rmodel=SM-S918B build=S918BXXSAGZK4
+                if [ "$3" = U1 ]; then rmodel=SM-S918U1 build=S918U1UEU8GZIF; fi
                 cap=$AX_BASE_CAP mounted=0
+                if [ "$failure" = legacy ]; then
+                    mkdir "$V/undo" && echo "$cap" > "$AX_UNDO" || exit 1
+                    cap=$cap-aptx_hd
+                fi
                 ax_init_namespace() { return 0; }
                 aptxhd_why() { :; }
                 ax_target() { echo /stock.so; }
@@ -178,7 +184,7 @@ class AptxHdTests(unittest.TestCase):
                 bound() { ax_owned "$1"; }
                 ax_file_hash() { echo "$AX_PATCHED_HASH"; }
                 chmod() { :; }
-                chown() { :; }
+                chown() { [ "$*" = "0:0 $AX_IMAGE" ]; }
                 ls() {
                     [ "$*" = "-Z /stock.so" ] && [ "$failure" != stock_label ] || return 1
                     echo 'u:object_r:system_lib_file:s0 /stock.so'
@@ -193,27 +199,104 @@ class AptxHdTests(unittest.TestCase):
                     echo 'bind the copy'
                     [ "$failure" != mount ] && mounted=1
                 }
-                getprop() { echo "$cap"; }
+                busybox() {
+                    case "$4" in
+                        bind) mount ;;
+                        remount,bind,ro)
+                            echo remount
+                            [ "$failure" != remount ] || return 1
+                            mode=ro
+                            [ "$failure" != writable ] || mode=rw
+                            echo "1 2 0:1 /copy /stock.so $mode,nosuid - ext4 /dev/test rw" > "$AX_MOUNTINFO" ;;
+                        *) return 1 ;;
+                    esac
+                }
+                umount() { echo unmount; mounted=0; }
+                getprop() {
+                    if [ "$#" = 0 ]; then
+                        echo "[$AX_PROP]: [$cap]"
+                        [ -z "$priority" ] || echo "[$AX_PRI]: [$priority]"
+                    elif [ "$1" = "$AX_PROP" ]; then echo "$cap"; fi
+                }
+                resetprop() {
+                    [ "$1" = -n ] || return 1
+                    case "$2" in
+                        "$AX_PROP") echo volatile; cap=$3 ;;
+                        "$AX_PRI") echo "priority=$3"; priority=$3 ;;
+                        --delete) echo delete; priority= ;;
+                        *) return 1 ;;
+                    esac
+                }
                 setprop() { echo 'write the property'; cap=$2; }
                 owe() { :; }
                 log() { :; }
                 dumpsys() { :; }
                 aptxhd_apply; echo "rc=$? cap=$cap"
-            """, tmp, failure)
+                if [ "$failure" = cleanup ]; then
+                    unset rmodel
+                    ax_runtime_off || exit 1
+                    echo "restored=$cap"
+                elif [ "$failure" = repeat ]; then
+                    aptxhd_apply && aptxhd_off || exit 1
+                    echo "restored=$cap"
+                fi
+            """, tmp, failure, model)
             return output.splitlines(), (Path(tmp) / "undo/aptxhd_cap").exists()
 
     def test_b_labels_and_mounts_before_enabling_offload(self):
-        self.assertEqual(self.apply_b(), ([
-            "label the copy", "bind the copy", "write the property", "rc=0 cap=sbc-aptx-ssc-hifi-aptx_hd",
-        ], True))
+        self.assertEqual(self.apply_profile(), ([
+            "label the copy", "bind the copy", "remount", "volatile", "rc=0 cap=sbc-aptx-ssc-hifi-aptx_hd",
+        ], False))
+
+    def test_migrate_legacy_before_runtime_override(self):
+        self.assertEqual(self.apply_profile("legacy"), ([
+            "label the copy", "bind the copy", "remount", "write the property",
+            "volatile", "rc=0 cap=sbc-aptx-ssc-hifi-aptx_hd",
+        ], False))
+
+    def test_repeat_and_unpick(self):
+        for model, cap in (("B", "sbc-aptx-ssc-hifi-aptx_hd"), ("U1", "sbc-aptx-aptx_hd-ssc-hifi")):
+            with self.subTest(model=model):
+                before = ["priority=4001"] if model == "U1" else []
+                after = ["delete"] if model == "U1" else []
+                self.assertEqual(self.apply_profile("repeat", model), ([
+                    "label the copy", "bind the copy", "remount", *before, "volatile",
+                    f"rc=0 cap={cap}", "unmount", *after, "volatile", "restored=sbc-aptx-ssc-hifi",
+                ], False))
+
+    def test_bad_remount_never_enables_caps(self):
+        for mode in ("remount", "writable"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.apply_profile(mode), ([
+                    "label the copy", "bind the copy", "remount", "unmount", "rc=1 cap=sbc-aptx-ssc-hifi",
+                ], False))
+
+    def test_b_uninstall_without_phone_facts(self):
+        operations, _ = self.apply_profile("cleanup")
+        self.assertEqual(operations[-1], "restored=sbc-aptx-ssc-hifi")
+
+    def test_w_and_unknown_b_list_are_unavailable(self):
+        result = self.shell("""
+            D=$1 AX_RP=/bin/sh AX_BB=/bin/sh
+            rmodel=SM-S918W build=S918WVLU8GZIF
+            ax_init_namespace() { :; }
+            log() { echo "$*"; }
+            getprop() { echo external; }
+            ax_target() { exit 2; }
+            ! aptxhd_apply || exit 1
+            rmodel=SM-S918B build=S918BXXSAGZK4
+            aptxhd_why
+        """, ROOT / "device")
+        self.assertIn("no aptX HD patch", result)
+        self.assertIn("offload codec list", result)
 
     def test_b_refuses_to_mount_when_label_is_missing_or_cannot_be_set(self):
         for failure, operations in (("stock_label", []), ("copy_label", ["label the copy"])):
             with self.subTest(failure=failure):
-                self.assertEqual(self.apply_b(failure), (operations + ["rc=1 cap=sbc-aptx-ssc-hifi"], False))
+                self.assertEqual(self.apply_profile(failure), (operations + ["rc=1 cap=sbc-aptx-ssc-hifi"], False))
 
     def test_b_leaves_offload_property_and_undo_untouched_when_mount_fails(self):
-        self.assertEqual(self.apply_b("mount"), ([
+        self.assertEqual(self.apply_profile("mount"), ([
             "label the copy", "bind the copy", "rc=1 cap=sbc-aptx-ssc-hifi",
         ], False))
 
