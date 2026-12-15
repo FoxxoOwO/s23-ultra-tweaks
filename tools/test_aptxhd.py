@@ -125,32 +125,36 @@ class AptxHdTests(unittest.TestCase):
         start = script.index("  ax_runtime_off ||", script.index("  if dual5g_restore; then"))
         cleanup = script[start:script.index("  nh_off &&", start)]
         delete = script.split("  rm -f /data/adb/service.d/s23tweaks.sh\n", 1)[1].split('  say "done;', 1)[0]
-        for failure in ("runtime", "persistent", "both", "collision"):
+        for failure in ("runtime", "persistent", "both", "collision", "empty"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
                 state = Path(tmp) / "state"
                 state.mkdir()
                 backup = state / "undo"
-                backup.write_text("original\n")
+                original = "" if failure == "empty" else "sbc-aptx-ssc-hifi"
+                backup.write_text(original + "\n")
                 saved = Path(tmp) / "state.aptxhd_cap"
                 if failure == "collision":
                     saved.write_text("older\n")
                 output = self.shell("""
                     V=$1 AX_UNDO=$1/undo failure=$2
-                    cap=original-aptx_hd
+                    cap=${3:+$3-}aptx_hd
                     say() { echo "$*"; }
                     getprop() { echo "$cap"; }
                     setprop() { [ "$failure" = runtime ] && cap=$2; }
                     ax_runtime_off() { [ "$failure" = persistent ]; }
-                """ + cleanup + '\necho continued\n' + delete + '\n:', state, failure)
+                """ + cleanup + '\necho continued\n' + delete + '\n:', state, failure, original)
                 self.assertIn("continued", output)
                 self.assertEqual(state.exists(), failure == "collision")
-                if failure == "collision":
-                    self.assertEqual(backup.read_text(), "original\n")
-                    self.assertEqual(saved.read_text(), "older\n")
-                elif failure == "runtime":
+                if failure == "runtime":
                     self.assertFalse(saved.exists())
-                else:
-                    self.assertEqual(saved.read_text(), "original\n")
+                    self.assertNotIn("setprop ", output)
+                    continue
+                retained = backup if failure == "collision" else saved
+                self.assertEqual(retained.read_text(), original + "\n")
+                self.assertIn(str(retained), output)
+                self.assertIn(f"setprop persist.bluetooth.samsung.a2dp_offload.cap '{original}'", output)
+                if failure == "collision":
+                    self.assertEqual(saved.read_text(), "older\n")
 
     def test_legacy_restore_does_not_overwrite_an_external_change(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -312,17 +316,23 @@ class AptxHdTests(unittest.TestCase):
                 ax_bt_pid() { echo 12; }
                 ax_bt_mapped() { return "$mapping_missing"; }
                 ax_file_hash() { echo stock; }
-                aptxhd_off() { echo rollback; }
+                aptxhd_off() { echo rollback; return "$rollback_rc"; }
                 log() { echo "$*"; }
                 mapping_missing=1
                 aptxhd_check_u1
-                mapping_missing=0
+                mapping_missing=0 rollback_rc=0
+                aptxhd_check_u1
+                rollback_rc=1
                 aptxhd_check_u1
             """, tmp)
             self.assertEqual(result.splitlines(), [
                 "aptxhd: Bluetooth mapping pending; verify when Bluetooth is on",
                 "aptxhd: Bluetooth still mapped stock after restart; rolling back the U1 profile",
                 "rollback",
+                "aptxhd: rollback complete; turn Bluetooth off and on to reload the restored codec properties",
+                "aptxhd: Bluetooth still mapped stock after restart; rolling back the U1 profile",
+                "rollback",
+                "aptxhd: rollback incomplete; reboot with aptX HD unpicked",
             ])
             self.assertTrue((Path(tmp) / "bind-failed").is_file())
 

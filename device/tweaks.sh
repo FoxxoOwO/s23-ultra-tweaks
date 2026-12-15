@@ -2408,7 +2408,11 @@ aptxhd_check_u1() (
      [ "$(ax_file_hash "/proc/$ax_pid/root$AX_LIB")" = "$AX_STOCK_HASH" ] &&
      [ "$(ax_bt_pid)" = "$ax_pid" ]; then
     log "aptxhd: Bluetooth still mapped stock after restart; rolling back the U1 profile"
-    aptxhd_off || log "aptxhd: rollback incomplete; reboot with aptX HD unpicked"
+    if aptxhd_off; then
+      log "aptxhd: rollback complete; turn Bluetooth off and on to reload the restored codec properties"
+    else
+      log "aptxhd: rollback incomplete; reboot with aptX HD unpicked"
+    fi
     (umask 077; mkdir -p "$AX_RUNTIME" && : > "$AX_RUNTIME/bind-failed")
   else
     log "aptxhd: Bluetooth mapping pending; verify when Bluetooth is on"
@@ -2488,7 +2492,7 @@ aptxhd_off() {
     log "aptxhd: could not restore the codec properties (backups kept)"
     return 1
   }
-  log "aptxhd: off; Bluetooth reloads its library after the framework restart"
+  log "aptxhd: off; codec properties restored"
 }
 
 # Super steady's horizontal lock (camextras). Samsung Camera asks for it with Super steady = 2, which the
@@ -5582,10 +5586,18 @@ cleanup)
   ax_runtime_off || say "aptxhd: could not restore runtime properties; a reboot clears them"
   if [ -f "$AX_UNDO" ]; then
     if ax_cap_off; then say "aptxhd: A2DP offload caps back as they were"
-    elif [ ! -e "$V.aptxhd_cap" ] && mv "$AX_UNDO" "$V.aptxhd_cap"; then
-      say "aptxhd: could not restore A2DP offload caps; backup kept in $V.aptxhd_cap"
     else
-      say "aptxhd: could not restore A2DP offload caps; backup kept in $AX_UNDO"
+      ax_backup=$AX_UNDO
+      if [ ! -e "$V.aptxhd_cap" ] && mv "$AX_UNDO" "$V.aptxhd_cap"; then
+        ax_backup=$V.aptxhd_cap
+      fi
+      say "aptxhd: could not restore A2DP offload caps; backup kept in $ax_backup"
+      if ax_saved=$(cat "$ax_backup"); then
+        ax_quoted=$(printf '%s\n' "$ax_saved" | sed "s/'/'\\\\''/g")
+        say "aptxhd: to restore the saved list as root, run: setprop $AX_PROP '$ax_quoted'"
+      else
+        say "aptxhd: could not read the saved list from $ax_backup"
+      fi
     fi
   fi
   nh_off && say "highlights: notification intelligence settings back to stock"
