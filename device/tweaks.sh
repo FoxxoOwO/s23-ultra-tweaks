@@ -160,7 +160,8 @@ SETTINGS=/system/priv-app/SecSettings/SecSettings.apk
 SETTINGS_EAD="S918WVLU8GZIF 5b8afa24f17e090d57380b8ebbd3dcee f499f2e574a47eca0414f470e1ae20e8
 S918BXXUAGZIF 5b20b1a68f94d01bba5a776e15ffdc30 de6d142d238849198810dfe70fada8dd
 S918U1UEU8GZIF 63b554730654baa0be881306172034bd 59801a6159d3a99d677de04d1c299ee6
-S918U1UES8GZK4 8d1e715fb2f1fea11f5da300e4a804f4 dd0612d1cf0e8c6b251c914c495f69f7"
+S918U1UES8GZK4 8d1e715fb2f1fea11f5da300e4a804f4 dd0612d1cf0e8c6b251c914c495f69f7
+S918BXXSAGZK4 266a2103f2785c46266ada298616684a 619945ab496fa2512996b88b229468f8"
 ead_row() { echo "$SETTINGS_EAD" | awk -v b="${PDA:-$(getprop ro.build.PDA)}" '$1 == b'; }
 ead_builds() { echo "$SETTINGS_EAD" | awk '{print $1}' | tr '\n' ' ' | sed 's/ $//; s/ / or /g'; }
 # Patch files hold "<byte offset> <octal value>" lines and are LF in the repo; a CRLF checkout
@@ -173,7 +174,8 @@ ead_builds() { echo "$SETTINGS_EAD" | awk '{print $1}' | tr '\n' ' ' | sed 's/ $
 # md5 with both (tools/nhpatch.py makes them)
 SETTINGS_NH="S918BXXUAGZIF 5b20b1a68f94d01bba5a776e15ffdc30 9d87d879ce01bd65c98cd7dfcf1063ab de6d142d238849198810dfe70fada8dd 854ca78b2a6c9cd2020d1326a0c5a13a
 S918U1UEU8GZIF 63b554730654baa0be881306172034bd d7831402f307b1edafcbf8eb2f92fd49 59801a6159d3a99d677de04d1c299ee6 95a0c103f5f49eb30b547885b1b0da16
-S918U1UES8GZK4 8d1e715fb2f1fea11f5da300e4a804f4 4a0e0104b5b2e1958ce324a0d1908542 dd0612d1cf0e8c6b251c914c495f69f7 9c387eee22f385862511ff66dac45d6d"
+S918U1UES8GZK4 8d1e715fb2f1fea11f5da300e4a804f4 4a0e0104b5b2e1958ce324a0d1908542 dd0612d1cf0e8c6b251c914c495f69f7 9c387eee22f385862511ff66dac45d6d
+S918BXXSAGZK4 266a2103f2785c46266ada298616684a 1fb01b38b24bc0c43d2f29b264a0260e 619945ab496fa2512996b88b229468f8 0a1c744120d5161ff1df569f38a42600"
 nh_row() { echo "$SETTINGS_NH" | awk -v b="${PDA:-$(getprop ro.build.PDA)}" '$1 == b'; }
 nh_builds() { echo "$SETTINGS_NH" | awk '{print $1}' | tr '\n' ' ' | sed 's/ $//; s/ / or /g'; }
 CAM_APK=/system/priv-app/SamsungCamera/SamsungCamera.apk
@@ -183,7 +185,8 @@ CAM_APK=/system/priv-app/SamsungCamera/SamsungCamera.apk
 CAMERA_24FPS="174e38e111f53c92eea54fd8b9a8c1c6 b22942b22ec14896bc02277d319b7623 SamsungCamera-24fps-S918BXXUAGZIF.patch S918BXXUAGZIF
 e7c89df10d6607ea1ddeedceee961903 650dc854741a92f54be455fc19cd4c89 SamsungCamera-24fps-17.0.00.43.patch S918WVLU8GZIF
 44a93141af7fe2d48c10bf424eb9801f abbbd0edd129cbd6a02e9f12a32dee31 SamsungCamera-24fps-S918BXXUAGZIF.patch S918U1UEU8GZIF
-8d741e5d958ede8c6b7133e16e5b16f9 c6a31185aa70d89073c4c096dc07d78f SamsungCamera-24fps-S918U1UES8GZK4.patch S918U1UES8GZK4"
+8d741e5d958ede8c6b7133e16e5b16f9 c6a31185aa70d89073c4c096dc07d78f SamsungCamera-24fps-S918U1UES8GZK4.patch S918U1UES8GZK4
+c4ec2504b31ebe6652c1689b98e5751a 26d5763f0543cf5fea6ae2c79bd636e2 SamsungCamera-24fps-S918BXXSAGZK4.patch S918BXXSAGZK4"
 # the row for the Camera APK in place now (stock, or our patched copy bound over it)
 cam24_row() { m=$(md5 $CAM_APK); echo "$CAMERA_24FPS" | awk -v m="$m" '$1 == m || $2 == m'; }
 # the bound Camera APK is one whose patch also unhides the 10x (the patch header says so)

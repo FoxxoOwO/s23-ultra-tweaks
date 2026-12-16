@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.32
+
+- **SM-S918B S918BXXSAGZK4: colour tone, Notification highlights and Camera 24 fps/10x.** `SETTINGS_EAD`, `SETTINGS_NH`, `CAMERA_24FPS` and `install.sh`'s `can_ct` get the AGZK4 rows, with the build's own byte patches made by `tools/eadpatch.py`, `tools/nhpatch.py --ead` and `tools/cam24patch.py`. Tested on an SM-S918B on S918BXXSAGZK4: a clean apply with `profps colortone highlights` ended `DONE`; Adaptive colour tone, the Notification highlights page, 24 fps in Video and the 10x button at 25/48/50 fps worked.
+
 ## v1.8.31
 
 - **SM-S918U1 S918U1UES8GZK4 support** (#151). Adds firmware-specific `hideksu`, colour tone, Notification highlights and Camera 24 fps/10x patches. The existing AirDrop/Wi-Fi 7 modules pass `tools/kocompat.py` with 0 CRC mismatches and the firmware's `amss20.bin` matches the existing GZK4 payload source. Tested on an SM-S918U1 on S918U1UES8GZK4: a clean apply of `airdrop profps colortone highlights hideksu` ended `DONE` and the phone stayed up through the framework restart; Adaptive colour tone, the Notification highlights page, 24 fps, the 10x button at 25/48/50 fps, hide root and AirDrop receiving all worked, and Wi-Fi stayed on 5 GHz (5180 MHz) with AirDrop active.
