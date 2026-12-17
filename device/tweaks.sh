@@ -3364,6 +3364,8 @@ NH_UNDO=$V/undo/noti_intelligence   # the three settings as they were before the
 NH_KEYS="noti_intelligence_summarize_content noti_intelligence_priority_content noti_intelligence_priority_conversation"
 nh_on() { [ "$(settings get secure noti_intelligence_summarize_content)" = 1 ]; }
 nh_apply() {
+  [ "$(getprop sys.user.0.ce_available)" = true ] ||
+    log "highlights: storage is locked until the first unlock, so the summarization service wasn't checked; kept on as the last apply left it"
   if [ ! -f $NH_UNDO ]; then mkdir -p $V/undo; for k in $NH_KEYS; do echo "$k $(settings get secure $k)" >> $NH_UNDO; done; fi
   ff_set GENAI_CONFIG_LLM_VERSION 0.81
   ff_set COMMON_CONFIG_AI_VERSION 20263
@@ -4685,6 +4687,12 @@ why_not() {
     galaxyai)
       for p in $GAI_APPS; do [ -f /system/$p/${p#*/}.apk ] || { echo "this phone has no /system/$p/${p#*/}.apk to replace"; return; }; done ;;
     highlights)
+      # Before the first unlock after a boot Android lists only services that run while storage is locked, and
+      # intellivoiceservice's isn't one, so the boot apply can't see it: go by whether the last apply turned it on
+      if [ "$(getprop sys.user.0.ce_available)" != true ]; then
+        [ -f $NH_UNDO ] || echo "storage is locked until the first unlock, so the on-device summarization service can't be checked yet; apply again after unlocking"
+        return
+      fi
       cmd package query-services -a android.intellivoiceservice.SummarizationService 2>/dev/null | grep -q SummarizationService ||
         echo "this phone has no on-device summarization service (com.samsung.android.intellivoiceservice)" ;;
     settingssearch) [ -f /system/$SSI/SecSettingsIntelligence.apk ] || echo "this phone has no /system/$SSI to replace" ;;
