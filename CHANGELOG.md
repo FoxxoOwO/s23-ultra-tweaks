@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.33
+
+- **aptX HD (`aptxhd`, pick it by number).** Patches the phone's own `libbluetooth_jni.so` using exact model, firmware and library hashes, and adds `aptx_hd` to the A2DP offload capability property. Codec registration was verified on the SM-S918B (`S918BXXSAGZK4`). On the SM-S918U1 (`S918U1UEU8GZIF`), the BTI-031 played at 48 kHz / 24-bit stereo with hardware offload after a full reboot with auto-apply enabled. On an SM-S918W (`S918WVLU8GZIF`), which has no patch, the apply logged `aptxhd: skipped: no aptX HD patch for this model and firmware`, left `persist.bluetooth.samsung.a2dp_offload.cap` at `sbc-aptx-ssc-hifi` and bound nothing over `libbluetooth_jni.so`.
+
 ## v1.8.32
 
 - **Notification highlights stays on after a restart.** Before the phone is unlocked for the first time after a boot, Android lists only the services that can run while storage is locked, and Samsung's summarization service isn't one of them. So the boot apply didn't find it, logged `highlights: skipped: this phone has no on-device summarization service`, and left highlights off until the next apply from the module page. The check now waits for the unlock: before it, highlights stays on if the last apply turned it on, and the log says storage is locked. Tested on an SM-S918W on S918WVLU8GZIF: after a full restart with the phone left locked, the boot apply logged `highlights: storage is locked until the first unlock, ...` and `notification priority and summaries on`, highlights was under `on:`, and `noti_intelligence_summarize_content` stayed 1. An unlocked boot of the same build also had highlights under `on:` and ended `DONE`.

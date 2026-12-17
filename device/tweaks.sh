@@ -36,7 +36,7 @@
 #         camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein
 #         callscreen tenbit hideksu weather wideflash
 #         prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage
-#         anamorphic profps uhd60lenses dual5g nronly natroam rambler wearretry chargewatts wifi7icon nowbriefnews camlab usbncm applehotspot lmkfix netspeed nosecure wifilog uiprotect  (see docs/GUIDE.md; the categories they're grouped in are in install.sh and the WebUI)
+#         anamorphic profps uhd60lenses dual5g nronly natroam rambler wearretry chargewatts wifi7icon nowbriefnews camlab usbncm applehotspot lmkfix netspeed nosecure wifilog uiprotect aptxhd  (see docs/GUIDE.md; the categories they're grouped in are in install.sh and the WebUI)
 #
 # Nothing here writes to a partition. Every change is a module load, an overlay, a bind mount or a
 # runtime setting, so a reboot always returns the phone to stock. The files themselves stay on storage
@@ -72,7 +72,7 @@ lock_alive() { lp=$(cat $APPLY_LOCK/pid 2>/dev/null); [ -n "$lp" ] && kill -0 "$
 # before the rest of the script is read.
 [ "$1" = applying ] && { if lock_alive; then echo 1; else echo 0; fi; exit 0; }
 STAYS_TILL_REBOOT="airdrop wifi7 battery india callrec vulkan audioeraser hdr2023 colortone highlights tenbit galaxyai settingssearch hideksu profps"
-TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts wifi7icon nowbriefnews camlab usbncm applehotspot lmkfix netspeed nosecure wifilog uiprotect"
+TWEAK_IDS="airdrop battery features wearretry callrec india hotspot6g wifi7 display logvideo vulkan camerahdr hdr2023 audioeraser colortone galaxyai highlights camextras autoframe settingssearch bargein callscreen tenbit hideksu weather wideflash prowbtint zoomrocker videosoftening afcontrol aelimit slowmoaf extstorage anamorphic profps uhd60lenses dual5g nronly natroam rambler chargewatts wifi7icon nowbriefnews camlab usbncm applehotspot lmkfix netspeed nosecure wifilog uiprotect aptxhd"
 GMS_MIN=261125000                            # Play services 26.11, the first with Mosey support
 QS_PKG=com.samsung.android.app.sharelive      # Quick Share: AirDrop is its "Share with Apple devices"
 # Firmware the AirDrop/Wi-Fi 7 kernel modules are checked against (one line each, read by customize.sh).
@@ -2275,6 +2275,257 @@ tenbit_prep() {   # gets the patched copy ready; cam_apply binds and checks it
   CAM_ON="$CAM_ON tb"
 }
 
+# aptX HD (experimental): the patches allow codec type 3 through isSupportedCodecSs().
+# Build the copy from the phone's own ELF and bind it before the framework restarts.
+AX_LIB=/apex/com.android.bt/lib64/libbluetooth_jni.so
+AX_IMAGE=$V/libbluetooth_jni.aptxhd.so
+AX_UNDO=$V/undo/aptxhd_cap
+AX_PROP=persist.bluetooth.samsung.a2dp_offload.cap
+AX_PRI=bluetooth.a2dp.source.aptx_hd_priority.config
+AX_BASE_CAP=sbc-aptx-ssc-hifi
+AX_B_CAP=$AX_BASE_CAP-aptx_hd
+AX_U1_CAP=sbc-aptx-aptx_hd-ssc-hifi
+AX_MOUNTINFO=/proc/self/mountinfo
+AX_RP=/data/adb/ksu/bin/resetprop
+AX_BB=/data/adb/ksu/bin/busybox
+AX_RUNTIME=/dev/s23tweaks_aptxhd_runtime
+# model firmware hash-algorithm stock-hash patched-hash priority (- keeps stock)
+AX_PROFILES='SM-S918B S918BXXSAGZK4 md5 c4064afd6508ad8e73b966e4f5c380b2 2b22dd2a14c88c2c97fc9784eb54dccc -
+SM-S918U1 S918U1UEU8GZIF sha256 2d68e5b0baeed136073836d0f241957fa10280f73990319090ec6e33d841af2c 8a8adb9e60e2506b4a7a5c88a9d1d5d899625ecdaa352b2133bf4d1320a1b943 4001'
+ax_profile() {
+  while read -r ax_model ax_build AX_ALGO AX_STOCK_HASH AX_PATCHED_HASH AX_PRIORITY; do
+    [ "$ax_model:$ax_build" = "${rmodel:-}:$build" ] || continue
+    AX_PATCH=libbluetooth_jni-aptxhd-$ax_build.patch
+    if [ "$AX_PRIORITY" = - ]; then
+      AX_CAP=$AX_B_CAP AX_OFFLOAD=$AX_RUNTIME/offload-b
+    else
+      AX_CAP=$AX_U1_CAP AX_OFFLOAD=$AX_RUNTIME/offload
+    fi
+    return 0
+  done <<AX_EOF
+$AX_PROFILES
+AX_EOF
+  return 1
+}
+ax_file_hash() (
+  case "$AX_ALGO" in
+    md5) md5 "$1" ;;
+    sha256) ax_sha=$(sha256sum "$1") && echo "${ax_sha%% *}" ;;
+    *) exit 1 ;;
+  esac
+)
+ax_target() { readlink -f "$AX_LIB"; }
+ax_init_namespace() (
+  ax_self_ns=$(readlink "/proc/$$/ns/mnt") && ax_init_ns=$(readlink /proc/1/ns/mnt) &&
+    [ -n "$ax_self_ns" ] && [ "$ax_self_ns" = "$ax_init_ns" ]
+)
+ax_same_file() (
+  ax_inode=$(stat -L -c '%d:%i' "$1" 2>/dev/null) &&
+    [ "$ax_inode" = "$(stat -L -c '%d:%i' "$2" 2>/dev/null)" ]
+)
+ax_owned() { bound "$1" && ax_same_file "$1" "$AX_IMAGE"; }
+ax_readonly() {
+  # Check per-mount flags, not the backing filesystem's options after the separator.
+  awk -v dst="$1" '$5 == dst { n++; ro = ("," $6 ",") ~ /,ro,/ } END { exit !(n == 1 && ro) }' "$AX_MOUNTINFO"
+}
+
+aptxhd_why() (
+  ax_profile || { echo "no aptX HD patch for this model and firmware"; exit; }
+  [ -r "$D/files/$AX_PATCH" ] || { echo "missing aptX HD patch file"; exit; }
+  [ -x "$AX_RP" ] && [ -x "$AX_BB" ] ||
+    { echo "this aptX HD profile needs KernelSU resetprop and BusyBox"; exit; }
+  [ ! -e "$AX_RUNTIME/bind-failed" ] ||
+    { echo "Bluetooth did not inherit the aptX HD mount this boot"; exit; }
+  case "$(getprop "$AX_PROP")" in
+    "$AX_BASE_CAP"|"$AX_CAP") ;;
+    *) echo "unexpected Samsung A2DP offload codec list for this profile"; exit ;;
+  esac
+  ax_dst=$(ax_target)
+  [ -n "$ax_dst" ] || { echo "Bluetooth library path could not be resolved"; exit; }
+  case "$(ax_file_hash "$AX_LIB" 2>/dev/null)" in
+    "$AX_STOCK_HASH")
+      if ! bound "$ax_dst"; then
+        if [ "$AX_PRIORITY" != - ] && ax_pid=$(ax_bt_pid) &&
+           ! ax_same_file "/proc/$ax_pid/root$AX_LIB" "$AX_LIB"; then
+          echo "the Bluetooth process sees a different library (another mount may be in use)"
+        fi
+        exit 0
+      fi
+      ;;
+    "$AX_PATCHED_HASH") ax_owned "$ax_dst" && exit 0 ;;
+  esac
+  echo "unexpected Bluetooth library hash or another mount is in use (including SBC XQ)"
+)
+
+ax_patch_copy() {
+  [ "$(ax_file_hash "$1")" = "$AX_STOCK_HASH" ] && cp "$1" "$2" || return 1
+  while read -r ax_offset ax_byte; do
+    case "$ax_offset" in ''|\#*) continue ;; *[!0-9]*) return 1 ;; esac
+    case "$ax_byte" in [0-3][0-7][0-7]) ;; *) return 1 ;; esac
+    printf '%b' "\\0$ax_byte" | dd of="$2" bs=1 seek="$ax_offset" conv=notrunc 2>/dev/null || return 1
+  done < "$D/files/$AX_PATCH"
+  [ "$(ax_file_hash "$2")" = "$AX_PATCHED_HASH" ]
+}
+
+ax_cap_off() {   # Restore only the value appended by the persistent S918B implementation.
+  ax_cap=$(cat "$AX_UNDO") && ax_current=$(getprop "$AX_PROP") || return 1
+  if [ "$ax_current" != "$ax_cap" ]; then
+    [ "$ax_current" = "${ax_cap:+$ax_cap-}aptx_hd" ] &&
+      setprop "$AX_PROP" "$ax_cap" && [ "$(getprop "$AX_PROP")" = "$ax_cap" ] || return 1
+  fi
+  rm -f "$AX_UNDO"
+}
+
+# Both profiles use volatile overrides. Only U1 overrides priority.
+ax_runtime_prop() {
+  ax_props=$(getprop) || return 1
+  printf '%s\n' "$ax_props" | awk -v key="[$1]: [" '
+    index($0, key) == 1 { print "set:" substr($0, length(key)+1, length($0)-length(key)-1); found=1; exit }
+    END { if (!found) print "unset" }'
+}
+ax_runtime_set() {
+  ax_current=$(ax_runtime_prop "$1") || return 1
+  [ "$ax_current" != "set:$2" ] || return 0
+  if [ ! -f "$3" ]; then
+    (umask 077; mkdir -p "$AX_RUNTIME" && printf '%s\n' "$ax_current" > "$3.new") &&
+      mv "$3.new" "$3" || return 1
+  fi
+  owe "aptxhd: codec properties" &&
+    "$AX_RP" -n "$1" "$2" && [ "$(ax_runtime_prop "$1")" = "set:$2" ]
+}
+ax_runtime_restore() {
+  [ -f "$3" ] || return 0
+  ax_saved=$(cat "$3") && ax_current=$(ax_runtime_prop "$1") || return 1
+  if [ "$ax_current" = "set:$2" ] && [ "$ax_saved" != "$ax_current" ]; then
+    case "$ax_saved" in
+      unset) "$AX_RP" -n --delete "$1" || return 1 ;;
+      set:*) "$AX_RP" -n "$1" "${ax_saved#set:}" || return 1 ;;
+      *) return 1 ;;
+    esac
+    [ "$(ax_runtime_prop "$1")" = "$ax_saved" ] || return 1
+  fi
+  rm -f "$3"
+}
+ax_runtime_off() {
+  ax_restore_ok=1
+  ax_runtime_restore "$AX_PRI" 4001 "$AX_RUNTIME/priority" || ax_restore_ok=0
+  # Uninstall can run without real_ident. The backup path identifies the writer.
+  ax_runtime_restore "$AX_PROP" "$AX_U1_CAP" "$AX_RUNTIME/offload" || ax_restore_ok=0
+  ax_runtime_restore "$AX_PROP" "$AX_B_CAP" "$AX_RUNTIME/offload-b" || ax_restore_ok=0
+  [ "$ax_restore_ok" = 1 ]
+}
+
+ax_bt_pid() (
+  ax_pid=$(pidof com.android.bluetooth)
+  case "$ax_pid" in ''|*[!0-9]*) exit 1 ;; esac
+  echo "$ax_pid"
+)
+ax_bt_mapped() (
+  ax_map_inode=$(stat -L -c %i "/proc/$1/root$AX_LIB") &&
+    awk -v inode="$ax_map_inode" '$5 == inode && $2 ~ /x/ && $6 ~ /\/libbluetooth_jni[.]so$/ { found=1 } END { exit !found }' \
+      "/proc/$1/maps"
+)
+aptxhd_is_on() (
+  ax_profile && [ "$(ax_file_hash "$AX_LIB" 2>/dev/null)" = "$AX_PATCHED_HASH" ] && ax_owned "$(ax_target)" || exit 1
+  ax_readonly "$(ax_target)" && [ "$(getprop "$AX_PROP")" = "$AX_CAP" ] || exit 1
+  [ "$AX_PRIORITY" = - ] && exit 0
+  [ "$(getprop "$AX_PRI")" = "$AX_PRIORITY" ] && ax_pid=$(ax_bt_pid) &&
+    ax_same_file "/proc/$ax_pid/root$AX_LIB" "$AX_IMAGE" && ax_bt_mapped "$ax_pid"
+)
+aptxhd_check_u1() (
+  ax_profile && [ "$AX_PRIORITY" != - ] && ax_init_namespace && ax_owned "$(ax_target)" || exit 0
+  aptxhd_is_on && exit 0
+  if ax_pid=$(ax_bt_pid) && ax_bt_mapped "$ax_pid" &&
+     [ "$(ax_file_hash "/proc/$ax_pid/root$AX_LIB")" = "$AX_STOCK_HASH" ] &&
+     [ "$(ax_bt_pid)" = "$ax_pid" ]; then
+    log "aptxhd: Bluetooth still mapped stock after restart; rolling back the U1 profile"
+    if aptxhd_off; then
+      log "aptxhd: rollback complete; turn Bluetooth off and on to reload the restored codec properties"
+    else
+      log "aptxhd: rollback incomplete; reboot with aptX HD unpicked"
+    fi
+    (umask 077; mkdir -p "$AX_RUNTIME" && : > "$AX_RUNTIME/bind-failed")
+  else
+    log "aptxhd: Bluetooth mapping pending; verify when Bluetooth is on"
+  fi
+)
+
+aptxhd_apply() {
+  ax_init_namespace || { log "aptxhd: apply needs init's mount namespace"; return 1; }
+  ax_reason=$(aptxhd_why)
+  [ -z "$ax_reason" ] && ax_profile || { log "aptxhd: skipped: $ax_reason"; return 1; }
+  ax_dst=$(ax_target)
+  [ -n "$ax_dst" ] || return 1
+  if ! ax_owned "$ax_dst"; then
+    ! bound "$ax_dst" || return 1
+    if [ "$(ax_file_hash "$AX_IMAGE" 2>/dev/null)" != "$AX_PATCHED_HASH" ]; then
+      if ! ax_patch_copy "$AX_LIB" "$AX_IMAGE.new" || ! mv "$AX_IMAGE.new" "$AX_IMAGE"; then
+        rm -f "$AX_IMAGE.new"
+        log "aptxhd: could not build a copy with the expected hash; skipped"
+        return 1
+      fi
+    fi
+    chmod 644 "$AX_IMAGE" || return 1
+    ax_label=$(ls -Z "$ax_dst") || ax_label=
+    ax_label=${ax_label%% *}
+    if [ -z "$ax_label" ] || [ "$ax_label" = '?' ] ||
+       ! chown 0:0 "$AX_IMAGE" || ! set_meta "$AX_IMAGE" 644 "$ax_label"; then
+      log "aptxhd: could not label the patched Bluetooth library; skipped"
+      return 1
+    fi
+    owe "aptxhd: Bluetooth library" || return 1
+    "$AX_BB" mount -i -o bind "$AX_IMAGE" "$ax_dst" ||
+      { log "aptxhd: could not bind the patched Bluetooth library; skipped"; return 1; }
+    if ! ax_owned "$ax_dst" || ! "$AX_BB" mount -i -o remount,bind,ro "$AX_IMAGE" "$ax_dst" ||
+       ! ax_readonly "$ax_dst" || ! ax_owned "$ax_dst"; then
+      ax_owned "$ax_dst" && umount -l "$ax_dst"
+      log "aptxhd: could not verify the read-only bind; check the mount before retrying"
+      return 1
+    fi
+    log "aptxhd: patched library staged; Bluetooth reloads it after the framework restart"
+  elif ! ax_readonly "$ax_dst"; then
+    log "aptxhd: existing bind is not verified read-only; unpick and apply before retrying"
+    return 1
+  fi
+  log "aptxhd: verified read-only bind in init's mount namespace"
+  # Migrate the old S918B override before saving the per-boot baseline.
+  if { [ -f "$AX_UNDO" ] && ! ax_cap_off; } ||
+     { [ "$AX_PRIORITY" != - ] && ! ax_runtime_set "$AX_PRI" "$AX_PRIORITY" "$AX_RUNTIME/priority"; } ||
+     ! ax_runtime_set "$AX_PROP" "$AX_CAP" "$AX_OFFLOAD"; then
+    aptxhd_off || log "aptxhd: rollback incomplete; reboot with aptX HD unpicked"
+    log "aptxhd: failed to set the codec properties"
+    return 1
+  fi
+  if dumpsys -t 2 audio | grep -q '^MultiSound, size:.*isEnabled:true'; then
+    log "aptxhd: Separate app sound (MultiSound) is on: aptX HD hardware offload needs it off"
+  fi
+}
+aptxhd_off() {
+  ax_init_namespace || return 1
+  ax_dst=$(ax_target)
+  ax_removed=0
+  if [ -n "$ax_dst" ] && ax_owned "$ax_dst"; then
+    owe "aptxhd: Bluetooth library" || return 1
+    if ! umount -l "$ax_dst" || ax_owned "$ax_dst"; then
+      log "aptxhd: the patch is still bound; reboot or retry (property backups kept)"
+      return 1
+    fi
+    ax_removed=1
+  fi
+  [ "$ax_removed" = 1 ] || [ -f "$AX_UNDO" ] ||
+    [ -f "$AX_RUNTIME/priority" ] || [ -f "$AX_RUNTIME/offload" ] || [ -f "$AX_RUNTIME/offload-b" ] || return 0
+  if [ "$ax_removed" = 0 ] && [ -n "$ax_dst" ] && bound "$ax_dst"; then
+    log "aptxhd: a different mount covers the Bluetooth library; reboot to remove the previous bind (property backups kept)"
+    return 1
+  fi
+  owe "aptxhd: codec properties" &&
+    ax_runtime_off && { [ ! -f "$AX_UNDO" ] || ax_cap_off; } || {
+    log "aptxhd: could not restore the codec properties (backups kept)"
+    return 1
+  }
+  log "aptxhd: off; codec properties restored"
+}
+
 # Super steady's horizontal lock (camextras). Samsung Camera asks for it with Super steady = 2, which the
 # S23's camera driver treats as plain Super steady: the picture turns with the phone. The S23's EIS v3
 # stabilizer (Qualcomm) has horizon levelling, switched on by the EIS tuning (off for Super steady here)
@@ -4393,6 +4644,7 @@ apply_up() {
   for x in $picks; do
     case $x in
       chargewatts|wifi7icon) [ "${cw_restart:-0}" = 1 ] && continue ;;
+      aptxhd) continue ;;   # check what Bluetooth mapped at the end
       # Samsung's Wi-Fi service works out whether the country offers a 6 GHz hotspot again after the restart, and
       # its dump is a big one to ask for while the framework starts: at the end
       hotspot6g) continue ;;
@@ -4685,6 +4937,7 @@ why_not() {
     camerahdr) grep -q "<SEC_FLOATING_FEATURE_$CH_KEY>[^<]" $FF 2>/dev/null || echo "this firmware has no $CH_KEY camera setting to add the HDR steps to" ;;
     videosoftening|afcontrol|aelimit) ff_ok || echo "this firmware's $FF can't be edited" ;;
     tenbit) [ -f $TB_LIB ] || echo "this phone has no $TB_LIB" ;;
+    aptxhd) aptxhd_why ;;
     wearretry) [ -x $AIR/sqlite3 ] || echo "needs the AirDrop download (its sqlite3 sets the flag): pick AirDrop, apply, then pick this" ;;
     # an older version's patched SystemUI still mounted (an upgrade before a reboot) hides the stock md5; it was
     # built for this phone's stock SystemUI and rows are only ever added, so it counts; cw_apply swaps it
@@ -4836,6 +5089,7 @@ is_on() {
     # only a bind can put a patched Settings there, so without one there's nothing to hash
     colortone) bound $SETTINGS || return 1; sm=$(md5 $SETTINGS); set -- $(ead_row); [ "$sm" = "${3:-none}" ] || [ "$sm" = "$(nh_row | cut -d' ' -f5)" ] ;;
     tenbit) bound $TB_LIB && [ "$(md5 $TB_LIB)" = "$(md5 $V/tenbit.so)" ] ;;
+    aptxhd) aptxhd_is_on ;;
     galaxyai) bound /system/priv-app/SamsungSmartSuggestions/SamsungSmartSuggestions.apk ;;
     highlights) nh_on && bound $FF && grep -q '<SEC_FLOATING_FEATURE_GENAI_CONFIG_LLM_VERSION>0\.[7-9][0-9]' $FF 2>/dev/null ;;
     hideksu) hideksu_on ;;
@@ -5077,6 +5331,7 @@ $CF_PROFPS"
     else owe "vulkan: renderer"; setprop debug.hwui.renderer skiavk; : > $VK_SET; log "vulkan: apps render with Skia on Vulkan"; fi
   fi
   has hideksu && hideksu_apply   # patched services.jar: needs a framework restart to load
+  if has aptxhd; then aptxhd_apply; else aptxhd_off; fi
   ff_apply && rst_was=1
   if has hotspot6g; then hotspot6g_pre   # after india, which may set the country to IN
   elif [ "$(getprop $H6_PROP)" = 1 ]; then
@@ -5109,7 +5364,7 @@ $CF_PROFPS"
     [ "${GMS_RESTART:-0}" = 1 ] && am force-stop com.google.android.gms   # comes back with the files final
   fi
   # After the restart, only what needs the new framework, and quietly: what apply_up did while the screen came back,
-  # then checks, the status bar's Wi-Fi icon, and the on: round. Nothing that changes a tweak.
+  # then checks, the status bar's Wi-Fi icon, and the on: round. Only a failed aptX HD bind is rolled back here.
   # SystemUI restarts with the patched copy; it's marked live (and kept) only once it has stayed up (cw_settle)
   [ $cw_restart = 1 ] && { [ $restart = 1 ] || sysui_restart; { has chargewatts || has wifi7icon; } && cw_check=1; }
   if [ $restart = 0 ]; then
@@ -5132,6 +5387,7 @@ $CF_PROFPS"
   [ $restart = 1 ] && sb_hide   # the framework restart can drop the Wi-Fi status-bar icon; sb_show below
   # every step is through: the mounts and the packages once, for the round below (after a restart, the package list
   # from before it, and only the picks apply_up didn't find on)
+  has aptxhd && aptxhd_check_u1
   if [ $restart = 1 ]; then MNT=$(cat /proc/mounts 2>/dev/null); else snap_take; fi
   on=""; off=""
   for x in $picks; do
@@ -5440,6 +5696,23 @@ cleanup)
     if dual5g_restore; then say "dual5g: original modem file restored"
     else say "dual5g: COULD NOT restore the modem file; the original stays in $D5G_SD"; cp -r $D5G $D5G_SD/state 2>/dev/null; fi
   fi
+  ax_runtime_off || say "aptxhd: could not restore runtime properties; a reboot clears them"
+  if [ -f "$AX_UNDO" ]; then
+    if ax_cap_off; then say "aptxhd: A2DP offload caps back as they were"
+    else
+      ax_backup=$AX_UNDO
+      if [ ! -e "$V.aptxhd_cap" ] && mv "$AX_UNDO" "$V.aptxhd_cap"; then
+        ax_backup=$V.aptxhd_cap
+      fi
+      say "aptxhd: could not restore A2DP offload caps; backup kept in $ax_backup"
+      if ax_saved=$(cat "$ax_backup"); then
+        ax_quoted=$(printf '%s\n' "$ax_saved" | sed "s/'/'\\\\''/g")
+        say "aptxhd: to restore the saved list as root, run: setprop $AX_PROP '$ax_quoted'"
+      else
+        say "aptxhd: could not read the saved list from $ax_backup"
+      fi
+    fi
+  fi
   nh_off && say "highlights: notification intelligence settings back to stock"
   rambler_off && say "rambler: Gboard's flag overrides restored"
   un_off && say "usbncm: USB tethering uses RNDIS again"
@@ -5458,7 +5731,8 @@ cleanup)
   ah_off && say "applehotspot: helper stopped; the hotspot drops Apple's Personal Hotspot element at its next start"
   rm -f /dev/s23tweaks_efstool
   rm -f /data/adb/service.d/s23tweaks.sh
-  cd /; rm -rf $V
+  cd /
+  [ -f "$AX_UNDO" ] || rm -rf "$V"
   say "done; the next reboot removes what's still mounted"
   case "$0" in /dev/*) rm -f "$0" ;; esac
   exit 0

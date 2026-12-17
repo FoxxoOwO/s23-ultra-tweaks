@@ -176,6 +176,7 @@ netspeed|C|-|1|Network speed in the status bar: shows how fast data is moving (S
 nosecure|E|-|1|Screenshots everywhere: apps can no longer block screenshots, screen recording or Circle to Search (Android's own developer switch; lasts until a reboot, set again at boot; streaming apps' DRM video can still be black; protected screens also show in Recents; pick it by number)
 wifilog|E|-|1|Stop the Wi-Fi debug logger: stops Qualcomm's cnss_diag, which writes the Wi-Fi firmware's debug logs to /data/vendor/log/wifi all day (about 13 GB a day measured on an S918W) for bug reports only; Wi-Fi doesn't use it. Deletes the logs it left (about 220 MB). Lasts until a reboot, stopped again at boot; unpicking starts it again (pick it by number)
 uiprotect|E|-|1|Smoother UI when memory is full: keeps the status bar, home screen, keyboard, live wallpaper and system_server out of swap (cgroup memory.low on their memory groups), so the shade and app switching stop stuttering on swap-ins; background apps can still be swapped out or closed. The first apply restarts Android once; with the boot apply on, it's set up before Android starts. Lasts until a reboot (pick it by number)
+aptxhd|A|-|1|aptX HD: the aptX HD codec Samsung disables, for compatible receivers (48 kHz / 24-bit; exact firmware and Bluetooth library hash required; select aptX HD in Developer options if needed; pick it by number)
 # <<< TWEAKS
 EOF
 avail=(); why=()
@@ -508,6 +509,7 @@ case " $picked " in *" autoframe "*) info "4K auto framing was reported to make 
 case " $picked " in *" weather "*) info "Weather effect: Wallpaper and style > Lock screen > Weather > Done. It animates only for rain, snow, fog or daytime sun." ;; esac
 case " $picked " in *" bargein "*) info "Bixby barge-in is untested; turn it off if anything misbehaves." ;; esac
 case " $picked " in *" applehotspot "*) info "Hotspot as an iPhone Personal Hotspot: turn Mobile Hotspot off and on once, then join it from the Mac. macOS treats it as an iPhone hotspot (expensive, Low Data Mode). Turning the hotspot off and on drops its clients." ;; esac
+case " $picked " in *" aptxhd "*) info "aptX HD: connect an aptX HD device, then Developer options > Bluetooth audio codec > aptX HD. Separate app sound (MultiSound) must be off for hardware offload." ;; esac
 case " $picked " in *" hotspot6g "*) info "6 GHz hotspot: Settings > Connections > Mobile Hotspot > Band > 6 GHz (security must be WPA3)." ;; esac
 case " $picked " in *" dual5g "*) info "Dual SIM 5G: the modem restarts once (~15 s without signal). Original modem file: Download/s23tweaks-modem-backup. Undo: un-pick it and apply." ;; esac
 case " $picked " in *" india "*) info "India config: the phone reports itself as the Indian model so Samsung Wallet India (UPI) and the 6 GHz hotspot work. If Samsung Wallet still says 'not supported', clear its storage (Settings > Apps > Samsung Wallet > Storage > Clear data) and reopen it." ;; esac
