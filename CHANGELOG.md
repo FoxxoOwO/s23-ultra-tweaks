@@ -3,6 +3,7 @@
 ## v1.8.33
 
 - **aptX HD (`aptxhd`, pick it by number).** Patches the phone's own `libbluetooth_jni.so` using exact model, firmware and library hashes, and adds `aptx_hd` to the A2DP offload capability property. Codec registration was verified on the SM-S918B (`S918BXXSAGZK4`). On the SM-S918U1 (`S918U1UEU8GZIF`), the BTI-031 played at 48 kHz / 24-bit stereo with hardware offload after a full reboot with auto-apply enabled. On an SM-S918W (`S918WVLU8GZIF`), which has no patch, the apply logged `aptxhd: skipped: no aptX HD patch for this model and firmware`, left `persist.bluetooth.samsung.a2dp_offload.cap` at `sbc-aptx-ssc-hifi` and bound nothing over `libbluetooth_jni.so`.
+- **Motion Photo extras (`photoopts`, pick it by number, experimental).** The S24's Motion Photo options (automatic trimming, shutter-sound timing/type, VDIS on Motion Photo, the extra capture mode and defaults), colour enhance in document scan, and single-camera portrait distortion correction — floating-feature tags the S23's Camera app already has code for. Tested on SM-S918B (S918BXXSAGZK4). Also tested on an SM-S918W on S918WVLU8GZIF: after a boot apply and a second apply, the Motion Photo tags were on, `DOCUMENTSCAN_SOLUTIONS` had `COLOR_ENHANCE` once (not added twice), portrait distortion correction read `YUV,DPD`, and Camera opened with a live preview.
 
 ## v1.8.32
 
@@ -36,6 +37,7 @@
 
 - **`wifi7` is no longer offered on S9180ZHS8GZK4** (SM-S9180; #142). With `wifi7` on, the S24 `wpa_supplicant` connected (`11be`) but the connection barely worked on 2.4 and 5 GHz, with or without a VPN ad blocker: pages stalled, DNS failed, Android showed "no internet". The log showed the driver rejecting the supplicant's private commands (`errno:524`). The module page now shows `wifi7` as not available on that firmware and the apply skips it; `airdrop` is unchanged and doesn't need it.
 - **Hide root on SC52DOMS1FZK7** (Docomo SC-52D; #127). A patched `services.jar` built by CI from the stock one in Samsung's `SC52DOMS1FZK7` firmware (md5 `e8abde9a`, the same file as on the reporter's phone). The reporter's test build stayed up: the patched jar was compiled and bound, the framework restarted cleanly, and their banking and root-checker apps no longer found root. Not tested on our phone.
+
 ## v1.8.26
 
 - **AirDrop and Wi-Fi 7 on S9180ZHS8GZK4** (SM-S9180, the GZK4 update; #142). GZK4 runs the same GKI kernel build (34343818) as GZIF, so the existing modules are used unchanged: `tools/kocompat.py` found 0 symbol CRC mismatches for `kiwi_v2.ko`, `wonder.ko`, `mhifix.ko` and `bwfix.ko` against the reporter's stock modules, and their `amss20.bin` is byte-identical to S918BXXSAGZK4's (5,890,112 bytes, md5 `a5a7b32b…`). `tools/modcmp.py` wasn't run. The reporter's test build stayed up, Wi-Fi reconnected and receiving a photo from an iPhone worked. With `wifi7` on, their Wi-Fi 7 router (ASUS) connected but showed "no internet", while without `wifi7` it connects as Wi-Fi 6; this is still being looked into, so leave `wifi7` off if you see it. `S9180ZHS8GZK4` is added to `AIRDROP_FW`.

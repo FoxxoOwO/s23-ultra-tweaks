@@ -177,6 +177,7 @@ nosecure|E|-|1|Screenshots everywhere: apps can no longer block screenshots, scr
 wifilog|E|-|1|Stop the Wi-Fi debug logger: stops Qualcomm's cnss_diag, which writes the Wi-Fi firmware's debug logs to /data/vendor/log/wifi all day (about 13 GB a day measured on an S918W) for bug reports only; Wi-Fi doesn't use it. Deletes the logs it left (about 220 MB). Lasts until a reboot, stopped again at boot; unpicking starts it again (pick it by number)
 uiprotect|E|-|1|Smoother UI when memory is full: keeps the status bar, home screen, keyboard, live wallpaper and system_server out of swap (cgroup memory.low on their memory groups), so the shade and app switching stop stuttering on swap-ins; background apps can still be swapped out or closed. The first apply restarts Android once; with the boot apply on, it's set up before Android starts. Lasts until a reboot (pick it by number)
 aptxhd|A|-|1|aptX HD: the aptX HD codec Samsung disables, for compatible receivers (48 kHz / 24-bit; exact firmware and Bluetooth library hash required; select aptX HD in Developer options if needed; pick it by number)
+photoopts|B|-|1|Motion Photo extras: automatic trimming and shutter-sound options for Motion Photo, colour enhance in document scan, and portrait distortion correction (the S24's switches; pick it by number)
 # <<< TWEAKS
 EOF
 avail=(); why=()
@@ -493,6 +494,7 @@ case " $picked " in *" wideflash "*) info "Flash on ultrawide: Camera > Photo fl
 case " $picked " in *" prowbtint "*) info "White-balance tint: Camera > Pro or Pro video > white balance > Tint slider." ;; esac
 case " $picked " in *" zoomrocker "*) info "Zoom rocker: the smooth zoom slider in Camera > Video." ;; esac
 case " $picked " in *" camlab "*) info "Camera lab: Hyperlapse > quick controls: Super steady and Night hyperlapse; Camera Assistant > DOF adapter correction." ;; esac
+case " $picked " in *" photoopts "*) info "Motion Photo extras: Camera > Photo > Motion Photo options (auto trim, shutter-sound timing/type); document scan gains colour enhance; Portrait gains distortion correction." ;; esac
 case " $picked " in *" usbncm "*) info "USB tethering for Macs: plug the phone into the Mac, then Settings > Connections > Mobile Hotspot and Tethering > USB tethering. The Mac shows a new Ethernet-type interface (System Settings > Network). Samsung's switch then greys out and mentions MirrorLink: tethering is on. Unplug the cable to stop." ;; esac
 case " $picked " in *" videosoftening "*) info "Video softening: Camera > Settings > Camera Assistant > Video softening (Off / Medium / High)." ;; esac
 case " $picked " in *" afcontrol "*) info "Autofocus controls: Camera > Settings > Camera Assistant > AF speed and AF sensitivity." ;; esac
