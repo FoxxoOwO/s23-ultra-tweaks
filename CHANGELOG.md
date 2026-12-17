@@ -3,6 +3,7 @@
 ## v1.8.32
 
 - **Notification highlights stays on after a restart.** Before the phone is unlocked for the first time after a boot, Android lists only the services that can run while storage is locked, and Samsung's summarization service isn't one of them. So the boot apply didn't find it, logged `highlights: skipped: this phone has no on-device summarization service`, and left highlights off until the next apply from the module page. The check now waits for the unlock: before it, highlights stays on if the last apply turned it on, and the log says storage is locked. Tested on an SM-S918W on S918WVLU8GZIF: after a full restart with the phone left locked, the boot apply logged `highlights: storage is locked until the first unlock, ...` and `notification priority and summaries on`, highlights was under `on:`, and `noti_intelligence_summarize_content` stayed 1. An unlocked boot of the same build also had highlights under `on:` and ended `DONE`.
+- **SM-S918B S918BXXSAGZK4: colour tone, Notification highlights and Camera 24 fps/10x.** `SETTINGS_EAD`, `SETTINGS_NH`, `CAMERA_24FPS` and `install.sh`'s `can_ct` get the AGZK4 rows, with the build's own byte patches made by `tools/eadpatch.py`, `tools/nhpatch.py --ead` and `tools/cam24patch.py`. Tested on an SM-S918B on S918BXXSAGZK4: a clean apply with `profps colortone highlights` ended `DONE`; Adaptive colour tone, the Notification highlights page, 24 fps in Video and the 10x button at 25/48/50 fps worked.
 
 ## v1.8.31
 
