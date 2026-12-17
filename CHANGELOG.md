@@ -2,7 +2,7 @@
 
 ## v1.8.32
 
-- **Notification highlights stays on after a restart.** Before the phone is unlocked for the first time after a boot, Android lists only the services that can run while storage is locked, and Samsung's summarization service isn't one of them. So the boot apply didn't find it, logged `highlights: skipped: this phone has no on-device summarization service`, and left highlights off until the next apply from the module page. The check now waits for the unlock: before it, highlights stays on if the last apply turned it on, and the log says storage is locked. Seen on the maintainer's S918W; this change isn't phone-tested yet.
+- **Notification highlights stays on after a restart.** Before the phone is unlocked for the first time after a boot, Android lists only the services that can run while storage is locked, and Samsung's summarization service isn't one of them. So the boot apply didn't find it, logged `highlights: skipped: this phone has no on-device summarization service`, and left highlights off until the next apply from the module page. The check now waits for the unlock: before it, highlights stays on if the last apply turned it on, and the log says storage is locked. Tested on an SM-S918W on S918WVLU8GZIF: after a full restart with the phone left locked, the boot apply logged `highlights: storage is locked until the first unlock, ...` and `notification priority and summaries on`, highlights was under `on:`, and `noti_intelligence_summarize_content` stayed 1. An unlocked boot of the same build also had highlights under `on:` and ended `DONE`.
 
 ## v1.8.31
 
