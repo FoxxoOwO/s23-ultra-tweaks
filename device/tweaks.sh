@@ -1341,7 +1341,11 @@ wr_set() {   # wr_set on|off
   G=/data/data/com.google.android.gms; DB=$G/databases/phenotype.db; SQ=$AIR/sqlite3; W=$R/gmsw
   [ -x $SQ ] || { log "wearretry: needs the AirDrop download (its sqlite3); pick AirDrop and apply again"; return 1; }
   if [ ! -f $DB ]; then
-    if [ "${S23T_BOOT:-0}" = 1 ]; then log "wearretry: Play services storage is locked until first unlock; the flag from the earlier run stays"
+    # locked at boot: the override the last apply wrote is in Play services' database and stays in effect,
+    # so it counts as on when that apply left it on (WR_MARK), as airdrop's flags do
+    if [ "${S23T_BOOT:-0}" = 1 ] && [ $1 = on ] && [ -f $WR_MARK ]; then
+      log "wearretry: Play services storage is locked until first unlock; the flag from the earlier run stays on"; return 0
+    elif [ "${S23T_BOOT:-0}" = 1 ]; then log "wearretry: Play services storage is locked until first unlock; the flag from the earlier run stays"
     else log "wearretry: Play services database not found; not changed"; fi
     return 1
   fi
@@ -3422,8 +3426,14 @@ rambler_write() {   # $1: new file content's path; keeps an existing file's owne
   am force-stop $GB_PKG   # Gboard reads the overrides when it starts
 }
 rambler_apply() {
-  # Gboard's storage is locked until the first unlock after a boot; the file from the last apply stays in effect
-  [ -d $GB_PREFS ] || { log "rambler: Gboard's storage isn't readable yet (locked until the first unlock, or Gboard was never opened); open Gboard once and apply again"; return 1; }
+  # Gboard's storage is locked until the first unlock after a boot; the file from the last apply stays in effect,
+  # so it counts as on when that apply left it on (its undo copy is there until rambler_off)
+  if [ ! -d $GB_PREFS ]; then
+    if [ "$(getprop sys.user.0.ce_available)" != true ] && { [ -e $RB_UNDO ] || [ -e $RB_UNDO.absent ]; }; then
+      log "rambler: Gboard's storage is locked until the first unlock; the flag overrides from the last apply stay on"; return 0
+    fi
+    log "rambler: Gboard's storage isn't readable yet (locked until the first unlock, or Gboard was never opened); open Gboard once and apply again"; return 1
+  fi
   mkdir -p $R $V/undo
   if [ ! -e $RB_UNDO ] && [ ! -e $RB_UNDO.absent ]; then
     if [ -f $GB_OVR ]; then cp $GB_OVR $RB_UNDO; else : > $RB_UNDO.absent; fi
@@ -4805,7 +4815,8 @@ is_on() {
     uhd60lenses) bound $CF && grep -q 'name="BACK_CAMCORDER_RESOLUTION_FEATURE_MAP_3840X2160_60FPS".*seamless-zoom-support="true"' $CF 2>/dev/null ;;
     autoframe) grep -q "<SEC_FLOATING_FEATURE_CAMERA_CONFIG_AUTOFRAMING>uhd<" $FF 2>/dev/null ;;
     bargein) grep -q "<SEC_FLOATING_FEATURE_BIXBY_CONFIG_BARGEIN_PARAM_MODE>2<" $FF 2>/dev/null ;;
-    wearretry) wr_live ;;
+    # before the first unlock their files can't be read: go by the mark the last apply left (see wr_set, rambler_apply)
+    wearretry) if [ "$(getprop sys.user.0.ce_available)" != true ] && [ ! -f $WR_SNAP ]; then [ -f $WR_MARK ]; else wr_live; fi ;;
     weather) grep -q "<SEC_FLOATING_FEATURE_$WX_KEY>[^<]*GENWEATHER" $FF 2>/dev/null && pkg_has $WX_PKG && ! wx_live_off ;;
     settingssearch) bound /system/$SSI/SecSettingsIntelligence.apk ;;
     callscreen) [ "$(lc_installed)" -ge 400000000 ] 2>/dev/null ;;
@@ -4825,7 +4836,7 @@ is_on() {
     dual5g) [ -f $D5G/applied ] ;;
     nronly) nr_ours ;;
     natroam) natroam_on ;;
-    rambler) rambler_on ;;
+    rambler) if [ "$(getprop sys.user.0.ce_available)" != true ] && [ ! -d $GB_PREFS ]; then [ -e $RB_UNDO ] || [ -e $RB_UNDO.absent ]; else rambler_on; fi ;;
     usbncm) un_on ;;
     lmkfix) lmk_on ;;
     nosecure) nsec_on ;;
