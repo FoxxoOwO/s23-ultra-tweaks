@@ -3763,9 +3763,9 @@ up_mb() {   # NAME DEFAULT: the size in MB from uiprotect.conf (a whole number u
 }
 # up_targets: the groups and their sizes, in UP_T ("uid:MB:bytes:label:package" each; one entry a uid) and UP_SYS_B.
 # Bytes from awk: the shell's sums are 32-bit. UP_MISS=1 when a lookup got no answer (the framework is restarting):
-# the helper asks again sooner.
+# the helper asks again sooner, as it does before the first unlock. UP_NOHOME=1: the home app is still FallbackHome.
 up_targets() {
-  UP_T=""; UP_MISS=0; up_seen=" "; up_l=""
+  UP_T=""; UP_MISS=0; UP_NOHOME=0; up_seen=" "; up_l=""
   up_add() {   # PACKAGE MB LABEL
     [ -n "$1" ] && [ "$1" != android ] || return 0
     up_u=$(stat -c %u /data/user_de/0/$1 2>/dev/null)
@@ -3776,7 +3776,14 @@ up_targets() {
   }
   up_add com.android.systemui $(up_mb systemui 500) SystemUI
   up_h=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1)
-  case "$up_h" in */*) up_add "${up_h%%/*}" $(up_mb launcher 300) launcher ;; *) UP_MISS=1 ;; esac
+  # before the first unlock the home app is Settings' FallbackHome (uid 1000, skipped): the launcher isn't known yet, so
+  # it counts as a miss and the helper asks again every 30 s until the real one answers
+  case "$up_h" in
+    *FallbackHome*) UP_MISS=1; UP_NOHOME=1 ;;
+    */*) up_add "${up_h%%/*}" $(up_mb launcher 300) launcher ;;
+    *) UP_MISS=1 ;;
+  esac
+  [ "$(getprop sys.user.0.ce_available)" = true ] || UP_MISS=1   # the home app can still change at the unlock
   up_i=$(settings get secure default_input_method 2>/dev/null)
   case "$up_i" in */*) up_add "${up_i%%/*}" $(up_mb ime 200) keyboard ;; *) UP_MISS=1 ;; esac
   up_wp=$(dumpsys wallpaper 2>/dev/null | grep -m 1 mWallpaperComponent)
@@ -3824,6 +3831,7 @@ uiprotect_apply() {
   up_start || { log "uiprotect: the helper that keeps memory.low set didn't start"; return 1; }
   up_targets; UP_DONE=""; up_tick   # now, for the line below; the helper keeps them
   up_say=$(for up_e in $UP_T; do echo "$up_e"; done | awk -F: '{ printf "%s%s %s MB", (NR > 1 ? ", " : ""), ($4 == "SystemUI" ? "SystemUI" : $4 " (" $5 ")"), $2 }')
+  [ "$UP_NOHOME" = 1 ] && up_say="${up_say:+$up_say; }the launcher once the phone is unlocked (the helper adds it)"
   log "uiprotect: on; memory controller $up_how; memory.low on ${up_say:-no UI app found yet}, system ${UP_SYS_M} MB"
 }
 up_off() {   # stop the helper and put every memory.low it set back to 0; 0 if there was something to undo
@@ -5239,7 +5247,8 @@ uiwatch)
   # uiprotect's helper (see up_tick): Android makes an app's uid group again when the app starts after it died, with
   # memory.low 0. Every 15 s it puts the values back (file reads; a write only where one differs). The packages are
   # looked up again every 5 minutes (the home app, keyboard and wallpaper can change), or 30 s while the framework
-  # doesn't answer (the apply's restart). It runs through framework restarts: not a child of zygote.
+  # doesn't answer (the apply's restart) or the phone hasn't been unlocked since the boot (no launcher yet). It runs
+  # through framework restarts: not a child of zygote.
   to_root_cgroup
   UP_DONE=""; n=0
   while true; do
